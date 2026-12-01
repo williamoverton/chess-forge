@@ -1,4 +1,4 @@
-# Authoring a game plug-in
+# Authoring a Chess Forge game plug-in
 
 Write one synchronous JavaScript script. No imports, exports, build step, or
 host APIs. Assign this object at top level:

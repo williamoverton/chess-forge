@@ -1,4 +1,5 @@
 import { Worker } from 'node:worker_threads';
+import { resolve as resolvePath } from 'node:path';
 
 export type PluginMethod = 'createState' | 'legalMoves' | 'applyMove' | 'view';
 export type PluginJob = { source: string } & (
@@ -15,13 +16,26 @@ const MAX_ARGS_BYTES = 512 * 1024;
 const MAX_WORKERS = 4;
 const MAX_QUEUED = 32;
 const FAILURE_LOG_INTERVAL_MS = 30_000;
-const pending: (() => void)[] = [];
-let active = 0;
 
 type Operation = PluginMethod | 'validate' | 'unknown';
 type FailureReason = 'invalid_source' | 'invalid_method' | 'invalid_arguments' | 'invalid_counts' |
   'queue_full' | 'worker_start_failed' | 'timeout' | 'sandbox_rejected' | 'worker_error' | 'worker_exit';
-const failureLogs = new Map<string, { lastAt: number; suppressed: number }>();
+
+type SandboxState = {
+  active: number;
+  pending: (() => void)[];
+  failureLogs: Map<string, { lastAt: number; suppressed: number }>;
+  readiness?: Promise<void>;
+};
+
+declare global {
+  var chessForgeSandbox: SandboxState | undefined;
+}
+
+const sandbox: SandboxState = globalThis.chessForgeSandbox ??= { active: 0, pending: [], failureLogs: new Map() };
+const { pending, failureLogs } = sandbox;
+// Run unbundled trusted host code using Node 24's native type stripping.
+const workerPath = resolvePath('src/engine/runtime-worker.ts');
 
 function logFailure(operation: Operation, reason: FailureReason, startedAt: number, queueMs = 0) {
   const now = performance.now();
@@ -62,16 +76,16 @@ function submit(job: PluginJob, startedAt: number): Promise<unknown> {
     }
 
     function release() {
-      active--;
+      sandbox.active--;
       pending.shift()?.();
     }
 
     function start() {
       queueMs = performance.now() - submittedAt;
-      active++;
+      sandbox.active++;
       let worker: Worker;
       try {
-        worker = new Worker(new URL('./runtime-worker.ts', import.meta.url), {
+        worker = new Worker(workerPath, {
           workerData: job,
           execArgv: [],
           env: {},
@@ -108,7 +122,7 @@ function submit(job: PluginJob, startedAt: number): Promise<unknown> {
       });
     }
 
-    if (active < MAX_WORKERS) start();
+    if (sandbox.active < MAX_WORKERS) start();
     else if (pending.length < MAX_QUEUED) pending.push(start);
     else fail('queue_full', 'Plug-in sandbox is busy; try again shortly');
   });
@@ -153,8 +167,6 @@ export async function validatePlugin(source: string, counts: number[]): Promise<
   await submit({ source, counts }, startedAt);
 }
 
-let sandboxReadiness: Promise<void> | undefined;
-
 export function assertSandboxReady(): Promise<void> {
   const source = `globalThis.game = {
     createState({ players, seed }) { return players + seed; },
@@ -162,12 +174,12 @@ export function assertSandboxReady(): Promise<void> {
     applyMove(state) { return { state, nextTurn: 1, result: 'Finished' }; },
     view() { return { width: 2, height: 1, pieces: [] }; },
   };`;
-  return sandboxReadiness ??= runPlugin(source, 'createState', [{ players: 2, seed: 1 }])
+  return sandbox.readiness ??= runPlugin(source, 'createState', [{ players: 2, seed: 1 }])
     .then(result => {
       if (result !== 3) throw new Error('Plug-in sandbox readiness check returned an unexpected result');
     })
     .catch(error => {
-      sandboxReadiness = undefined;
+      delete sandbox.readiness;
       throw error;
     });
 }

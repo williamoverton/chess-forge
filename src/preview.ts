@@ -1,13 +1,23 @@
+import 'server-only';
 import type { BoardView } from '../shared/protocol.ts';
-import { db } from './db.ts';
+import { database } from './db.ts';
 import { MAX_SEATS, runPlugin } from './engine/runtime.ts';
-import { problem } from './generations.ts';
+import { problem } from './problem.ts';
 
-const variantById = db.prepare('SELECT counts, source FROM variants WHERE id = ?');
 const MAX_CACHED_PREVIEWS = 64;
 const MAX_PENDING_PREVIEWS = 4;
-const previews = new Map<string, BoardView>();
-const pending = new Map<string, Promise<BoardView>>();
+
+declare global {
+  var chessForgePreviews: {
+    previews: Map<string, BoardView>;
+    pending: Map<string, Promise<BoardView>>;
+  } | undefined;
+}
+
+const { previews, pending } = globalThis.chessForgePreviews ??= {
+  previews: new Map<string, BoardView>(),
+  pending: new Map<string, Promise<BoardView>>(),
+};
 
 async function openingView(source: string, players: number): Promise<BoardView> {
   try {
@@ -39,7 +49,8 @@ export async function publishedPreview(id: string, counts: string[] | undefined)
   const inFlight = pending.get(key);
   if (inFlight) return inFlight;
 
-  const variant = variantById.get(id) as { counts: string; source: string } | undefined;
+  const variant = database().prepare('SELECT counts, source FROM variants WHERE id = ?')
+    .get(id) as { counts: string; source: string } | undefined;
   if (!variant) throw problem(404, 'Variant not found.');
   if (!(JSON.parse(variant.counts) as number[]).includes(players)) {
     throw problem(400, 'This variant does not support that player count.');

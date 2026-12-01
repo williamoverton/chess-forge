@@ -1,0 +1,26 @@
+[Unit]
+Description=Chess Forge chess server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=variant-forge
+Group=variant-forge
+# The release.conf drop-in selects the built release directory.
+WorkingDirectory=/opt/apps/custom-chess
+ExecStart=/opt/apps/custom-chess/node-v24.23.0-linux-x64/bin/node scripts/next.mjs start
+Environment=NODE_ENV=production HOST=127.0.0.1 PORT=8787 DATA_DIR=/var/lib/variant-forge
+EnvironmentFile=/etc/variant-forge/service.env
+StateDirectory=variant-forge
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target

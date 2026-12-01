@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="en" data-type="software" data-motion>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="page-type" content="software">
+<meta name="site-kind" content="gaming">
+<title>Variant Forge — The Rulebook</title>
+<style>
+  :root {
+    color-scheme: light;
+    --color-paper: #f5efdf;
+    --color-page: #f9f4e7;
+    --color-ink: #223b2c;
+    --color-muted: #536350;
+    --color-rule: #a6aa91;
+    --color-edge: #ded5bb;
+    --color-dark-square: #c0c8aa;
+    --color-light-square: #faf5e4;
+    --color-accent: #c6f467;
+    --color-portfolio-dark: #151815;
+    --color-portfolio-light: #eef2e8;
+    --font-display: 'Iowan Old Style', Baskerville, 'Palatino Linotype', Georgia, serif;
+    --font-sans: Sora, system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, 'Courier New', monospace;
+    --gutter: clamp(20px, 5.6vw, 82px);
+    --rule: 1px solid var(--color-rule);
+    --ease: cubic-bezier(.2,.8,.2,1);
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; background: var(--color-paper); color: var(--color-ink); font: 400 16px/1.55 var(--font-sans); }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-portfolio-dark); outline-offset: 4px; }
+  a { color: inherit; }
+  [hidden] { display: none !important; }
+  .wrap { width: min(1272px, calc(100% - var(--gutter) * 2)); margin-inline: auto; }
+  .skip { position: absolute; z-index: 2; left: 20px; top: 8px; padding: 8px; background: var(--color-page); }
+  .skip:not(:focus) { clip-path: inset(50%); }
+  .masthead { border-bottom: var(--rule); }
+  .masthead .wrap { min-height: 75px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 24px; }
+  .brand { display: inline-flex; align-items: center; gap: 12px; width: max-content; text-decoration: none; font: 400 24px/1 var(--font-display); letter-spacing: -.035em; }
+  .brand-mark { display: grid; place-items: center; width: 32px; aspect-ratio: 1; color: var(--color-portfolio-light); background: var(--color-ink); }
+  .brand-mark svg { width: 24px; height: 24px; }
+  .nav { display: flex; gap: clamp(16px, 3.1vw, 48px); min-width: 0; }
+  .nav a { min-height: 44px; display: grid; align-items: center; white-space: nowrap; position: relative; text-decoration: none; }
+  .nav a::after { content: ''; position: absolute; inset: auto 0 3px; height: 1px; background: currentColor; transform: scaleX(0); transform-origin: left; transition: transform 160ms var(--ease); }
+  .nav a:is(:hover,[aria-current])::after { transform: scaleX(1); }
+  .nav a[aria-current]::after { height: 2px; }
+  .issue { justify-self: end; white-space: nowrap; }
+  .meta, .nav, .notation { font: 400 13px/1.4 var(--font-mono); }
+  .meta { color: var(--color-muted); }
+  .folio { padding-block: clamp(28px, 4vw, 56px) 48px; }
+  .chapter { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); column-gap: clamp(32px, 6.2vw, 88px); align-items: start; }
+  .rubric { display: flex; align-items: center; gap: 12px; margin: 0 0 22px; }
+  .rubric::before { content: ''; width: 20px; border-top: 1px solid currentColor; }
+  h1, h2, h3, p { margin: 0; }
+  h1, h2, h3 { font-family: var(--font-display); font-weight: 400; }
+  h1 { font-size: clamp(56px, 8.5vw, 132px); line-height: .84; letter-spacing: -.075em; }
+  h1 em { font-weight: inherit; }
+  .view-title { font-size: clamp(50px, 7vw, 100px); line-height: .96; letter-spacing: -.065em; }
+  h2 { font-size: clamp(30px, 3.1vw, 48px); line-height: 1; letter-spacing: -.045em; }
+  h3 { font-size: 25px; line-height: 1.15; letter-spacing: -.03em; }
+  .lead { max-width: 45ch; margin-top: 22px; line-height: 1.55; }
+  .paper-note { border-left: 1px solid var(--color-rule); padding-left: 18px; }
+  .paper-note p + p { margin-top: 8px; }
+  .paper-note .hand { font: italic 21px/1.22 var(--font-display); }
+  .button { min-height: 44px; padding: 9px 15px; border: 1px solid var(--color-ink); display: inline-flex; align-items: center; justify-content: center; gap: 12px; background: transparent; color: var(--color-ink); text-decoration: none; font: 400 13px/1.3 var(--font-mono); transition: background 180ms var(--ease), transform 180ms var(--ease); }
+  .button.primary { background: var(--color-ink); color: var(--color-portfolio-light); }
+  .button:not(:disabled):hover { background: var(--color-edge); transform: translateY(-1px); }
+  .button.primary:not(:disabled):hover { background: #36533a; }
+  .button:not(:disabled):active { transform: translateY(1px) scale(.985); }
+  .button:disabled { cursor: default; opacity: .55; }
+  .button .arrow { transition: transform 160ms var(--ease); }
+  .button:hover .arrow { transform: translateX(3px); }
+  .index { margin-top: clamp(28px, 3vw, 48px); }
+  .index-head, .panel-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding-bottom: 12px; border-bottom: var(--rule); }
+  .index-list { margin: 0; padding: 0; list-style: none; }
+  .index-list li { border-bottom: var(--rule); }
+  .entry { display: grid; grid-template-columns: 36px 1fr auto; gap: 10px; align-items: center; text-align: left; width: 100%; min-height: 55px; padding: 5px 8px; border: 0; background: transparent; font: 400 clamp(22px, 2.4vw, 37px)/1.1 var(--font-display); letter-spacing: -.035em; transition: background 160ms var(--ease); }
+  .entry:is(:hover,[aria-pressed=true]) { background: #e8e7d1; }
+  .entry .arrow { font: 400 20px/1 var(--font-mono); }
+  .plate { background: var(--color-page); border: var(--rule); padding: clamp(16px, 2.8vw, 36px); box-shadow: 5px 5px 0 var(--color-edge); position: relative; }
+  .plate::before { content: ''; position: absolute; pointer-events: none; inset: 5px; border: 1px solid var(--color-edge); }
+  .plate-top { display: flex; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: var(--rule); }
+  .plate h2 { margin-block: 19px 7px; }
+  .plate .plate-rule { min-height: 3.1em; max-width: 37ch; }
+  .plate .diagram { width: min(100%, 330px); margin: 17px auto 0; }
+  .plate .paper-note { margin-top: 18px; }
+  .plate .button { margin-top: 15px; }
+  .diagram { display: grid; grid-template-columns: 20px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 20px; }
+  .ranks, .files { display: grid; text-align: center; color: var(--color-muted); font: 400 13px/1 var(--font-mono); }
+  .ranks { grid-template-rows: repeat(8, 1fr); align-items: center; }
+  .files { grid-column: 2; grid-template-columns: repeat(8, 1fr); align-items: end; }
+  .board { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr)); width: 100%; aspect-ratio: 1; border: 1px solid var(--color-ink); background: var(--color-light-square); }
+  .square { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; padding: 0; border: 0; border-right: 1px solid #223b2c52; border-bottom: 1px solid #223b2c52; background-color: var(--color-light-square); }
+  .square:nth-child(8n) { border-right: 0; }
+  .square:nth-last-child(-n+8) { border-bottom: 0; }
+  .square.dark { background-color: var(--color-dark-square); background-image: repeating-linear-gradient(135deg,transparent 0 3px,#223b2c1c 3px 4px); }
+  .piece { width: 91%; height: 91%; display: block; z-index: 1; filter: drop-shadow(0 1px 0 #223b2c30); }
+  .piece.white { --piece-fill: var(--color-page); --piece-line: var(--color-ink); }
+  .piece.black { --piece-fill: var(--color-ink); --piece-line: var(--color-page); }
+  .piece.ochre { --piece-fill: #86541e; --piece-line: var(--color-page); }
+  .piece.blue { --piece-fill: #34576c; --piece-line: var(--color-page); }
+  .piece use { fill: var(--piece-fill); stroke: var(--piece-line); }
+  .square.selected { box-shadow: inset 0 0 0 3px var(--color-ink); background-color: #d4deaa; }
+  .square.target::after { content: ''; position: absolute; width: 24%; aspect-ratio: 1; background: var(--color-ink); border: 1px solid var(--color-page); border-radius: 50%; }
+  .square.target.capture::after { width: 88%; border: 2px dashed var(--color-ink); background: transparent; }
+  .square.target:hover, .square.target.over { background-color: var(--color-accent); }
+  .square.last { box-shadow: inset 0 0 0 2px var(--color-muted); }
+  .square:focus-visible { z-index: 2; outline-offset: -4px; }
+  .view-head { padding-bottom: 24px; margin-bottom: 26px; border-bottom: var(--rule); }
+  .view-head .rubric { margin-bottom: 12px; }
+  .designer, .game-layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: clamp(28px, 5vw, 72px); align-items: start; }
+  .manuscript { display: grid; gap: 22px; }
+  .field { display: grid; gap: 8px; }
+  .field input, .field textarea { display: block; width: 100%; border: var(--rule); background: var(--color-page); border-radius: 0; padding: 12px; }
+  .field textarea { min-height: 148px; resize: vertical; line-height: 1.65; }
+  fieldset { border: 0; padding: 0; margin: 0; }
+  legend { margin-bottom: 8px; }
+  .choices { display: flex; flex-wrap: wrap; gap: 8px; }
+  .choice { position: relative; }
+  .choice input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+  .choice span { height: 44px; min-width: 60px; padding-inline: 12px; background: var(--color-page); border: var(--rule); display: grid; place-items: center; }
+  .choice input:checked + span { color: var(--color-portfolio-light); background: var(--color-ink); border-color: var(--color-ink); }
+  .choice input:focus-visible + span { outline: 2px solid var(--color-ink); outline-offset: 3px; }
+  .form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; }
+  .ledger { border-left: var(--rule); padding-left: clamp(16px, 3vw, 32px); }
+  .ledger .paper-note { margin-top: 24px; }
+  .log, .activity, .seats { list-style: none; padding: 0; margin: 0; }
+  .log li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; padding: 15px 0; border-bottom: var(--rule); }
+  .log .kind { display: block; margin-bottom: 4px; font: 400 13px/1.45 var(--font-mono); color: var(--color-muted); overflow-wrap: anywhere; }
+  .log p { font-size: 15px; line-height: 1.45; }
+  .game-layout { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+  .game-board { width: 100%; max-width: 548px; }
+  .game-sheet { max-width: 548px; min-width: 0; }
+  .game-layout .ledger h2 { margin-bottom: 16px; }
+  .turn { margin-bottom: 9px; color: var(--color-ink); display: flex; align-items: center; gap: 8px; }
+  .turn::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--color-ink); background: var(--color-accent); }
+  .seats li { display: grid; grid-template-columns: 31px 1fr auto; align-items: center; gap: 12px; min-height: 55px; border-bottom: var(--rule); }
+  .seats .piece { width: 28px; height: 28px; }
+  .timeline { display: grid; gap: 4px; margin-top: 15px; }
+  .timeline-top { display: flex; gap: 12px; justify-content: space-between; align-items: baseline; }
+  .timeline input { width: 100%; margin: 0; height: 25px; accent-color: var(--color-ink); cursor: pointer; }
+  .timeline-bottom { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .timeline-bottom .button { min-height: 40px; }
+  .moves { margin-top: 24px; }
+  .activity li { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; align-items: baseline; gap: 8px; padding: 10px 0; border-bottom: var(--rule); }
+  .activity li[aria-current] { background: #e8e7d1; }
+  .activity .notation { justify-self: end; }
+  .colophon { display: flex; justify-content: space-between; gap: 16px; padding-block: 15px 22px; border-top: var(--rule); }
+  @media (max-width: 850px) {
+    .masthead .wrap { grid-template-columns: 1fr auto; }
+    .issue { display: none; }
+    .chapter { gap: 32px; }
+    .game-layout { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+  }
+  @media (max-width: 680px) {
+    .masthead .wrap { grid-template-columns: 1fr; gap: 7px; min-height: auto; padding-top: 12px; }
+    .nav { justify-content: space-between; gap: 10px; }
+    .chapter, .designer, .game-layout { grid-template-columns: minmax(0, 1fr); }
+    .rubric { margin-bottom: 16px; }
+    .ledger { padding-left: 0; border-left: 0; }
+    .game-layout .ledger { grid-row: 1; }
+    .game-layout .ledger .paper-note { margin-top: 14px; }
+    .game-layout .ledger .hand { font-size: 18px; }
+    .game-layout .seats { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+    .seats li { grid-template-columns: 24px 1fr; gap: 4px 8px; padding-block: 4px; }
+    .seats .piece { width: 23px; height: 23px; grid-row: span 2; }
+    .seats .meta { grid-column: 2; }
+    .plate .plate-rule { min-height: auto; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition-duration: 0s !important; }
+  }
+</style>
+</head>
+<body>
+<!-- Gaming interface · cream folio, index and printed diagram · solid forest controls. -->
+<svg aria-hidden="true" width="0" height="0" style="position:absolute;overflow:hidden" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <symbol id="piece-p" viewBox="0 0 48 48"><path d="M14 39h20l-1-4H15zm3-5c1-4 5-6 5-12h4c0 6 4 8 5 12zM19 21h10v-3H19z"/><circle cx="24" cy="13" r="5"/></symbol>
+    <symbol id="piece-r" viewBox="0 0 48 48"><path d="M10 39h28l-2-5H12zm5-6 3-5h12l3 5zm4-6v-8h10v8zm-6-16h5v4h4v-4h4v4h4v-4h5v7l-4 2H17l-4-2z"/></symbol>
+    <symbol id="piece-n" viewBox="0 0 48 48"><path d="M9 39h30l-2-4H11zm4-5c2-7 12-10 12-16l-5 3-2 4-7 2-2-4 8-9 1-5 4 3c3-2 8-1 11 3 4 5 4 12 3 19z"/><path d="m17 18 2-1m7-3c6 2 7 9 7 15" fill="none"/></symbol>
+    <symbol id="piece-b" viewBox="0 0 48 48"><path d="M12 39h24l-2-4H14zm4-5 4-6h8l4 6zm2-7h12v-4H18z"/><path d="M24 9c3 3 8 8 8 11 0 3-4 5-8 5s-8-2-8-5c0-3 5-8 8-11z"/><path d="m23 20 5-7" fill="none"/><circle cx="24" cy="7" r="2"/></symbol>
+    <symbol id="piece-q" viewBox="0 0 48 48"><path d="M10 39h28l-1.5-4h-25zm4-5 3-5h14l3 5zm2-6-5-14 8 7 5-10 5 10 8-7-5 14z"/><path d="M16 28h16" fill="none"/><circle cx="10" cy="12" r="2"/><circle cx="24" cy="9" r="2"/><circle cx="38" cy="12" r="2"/></symbol>
+    <symbol id="piece-k" viewBox="0 0 48 48"><path d="M10 39h28l-2-4H12zm4-5 3-5h14l3 5zM17 29c-4-4-8-9-5-12 3-4 9-2 12 3 3-5 9-7 12-3 3 3-1 8-5 12z"/><path d="M24 17V6m-4 4h8m-4 10v7" fill="none"/></symbol>
+  </defs>
+</svg>
+<header class="masthead">
+  <div class="wrap">
+    <a class="skip" href="#main-content">Skip to content</a>
+    <a class="brand" href="#home"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><use href="#piece-n" fill="currentColor" stroke="#223b2c" stroke-width="1.4" stroke-linejoin="round"/></svg></span>Variant Forge</a>
+    <nav class="nav" aria-label="Chapters">
+      <a href="#home">01&nbsp; Library</a><a href="#designer">02&nbsp; Designer</a><a href="#game">03&nbsp; Game room</a>
+    </nav>
+    <span class="issue meta">The Rulebook · Vol. 01</span>
+  </div>
+</header>
+<main id="main-content" class="wrap" tabindex="-1">
+  <section class="folio chapter" id="home" aria-labelledby="home-title">
+    <div>
+      <p class="rubric meta">Chapter 01 / Library</p>
+      <h1 id="home-title">The chess<br><em>rulebook</em></h1>
+      <p class="lead">Custom chess for 2–4 friends. Pick a variant from the index or write rules of your own.</p>
+      <div class="index">
+        <div class="index-head"><h2>Variant index</h2><span class="meta">4 entries</span></div>
+        <ol class="index-list">
+          <li><button class="entry" type="button" data-variant="0" aria-pressed="true"><span class="meta">01.</span><span>King of the Hill</span><span class="arrow" aria-hidden="true">↗</span></button></li>
+          <li><button class="entry" type="button" data-variant="1" aria-pressed="false"><span class="meta">02.</span><span>Animal Chess</span><span class="arrow" aria-hidden="true">↗</span></button></li>
+          <li><button class="entry" type="button" data-variant="2" aria-pressed="false"><span class="meta">03.</span><span>Three-Check</span><span class="arrow" aria-hidden="true">↗</span></button></li>
+          <li><button class="entry" type="button" data-variant="3" aria-pressed="false"><span class="meta">04.</span><span>Four Corners</span><span class="arrow" aria-hidden="true">↗</span></button></li>
+        </ol>
+      </div>
+    </div>
+    <aside class="plate" aria-label="Selected variant">
+      <div class="plate-top meta"><span id="plate-number">Plate 01</span><span id="plate-players">2 players</span></div>
+      <div aria-live="polite"><h2 id="plate-title">King of the Hill</h2><p class="plate-rule" id="plate-rule">Win by checkmate or by moving your king to one of the four central squares.</p></div>
+      <div class="diagram" id="home-diagram" role="img" aria-label="King of the Hill position with four central squares marked">
+        <div class="ranks" aria-hidden="true"><span>8</span><span>7</span><span>6</span><span>5</span><span>4</span><span>3</span><span>2</span><span>1</span></div>
+        <div class="board" aria-hidden="true"></div>
+        <div class="files" aria-hidden="true"><span>a</span><span>b</span><span>c</span><span>d</span><span>e</span><span>f</span><span>g</span><span>h</span></div>
+      </div>
+      <div class="paper-note"><p class="meta" id="plate-note-label">Rule 01 · The hill</p><p class="hand" id="plate-note">Count the king only when it lands safely.</p></div>
+      <a href="#game" class="button primary" id="plate-action">Open game room <span class="arrow" aria-hidden="true">→</span></a>
+    </aside>
+  </section>
+  <section class="folio" id="designer" aria-labelledby="designer-title" hidden>
+    <div class="view-head">
+      <p class="rubric meta">Chapter 02 / Designer</p>
+      <h1 class="view-title" id="designer-title">Variant designer</h1>
+      <p class="lead">Describe how the pieces move, what changes on the board, and how a player wins.</p>
+    </div>
+    <div class="designer">
+      <form class="manuscript" id="design-form">
+        <label class="field"><span class="meta">01 / Title</span><input name="title" value="Animal Chess" autocomplete="off"></label>
+        <label class="field"><span class="meta">02 / Prompt</span><textarea name="prompt" required>Replace the knights with foxes that can leap exactly two squares diagonally. Rooks are bears that can move up to three squares. Leave the rest of the rules as they are.</textarea></label>
+        <fieldset>
+          <legend class="meta">03 / Player counts</legend>
+          <div class="choices"><label class="choice"><input type="checkbox" name="players" value="2" checked><span>2</span></label><label class="choice"><input type="checkbox" name="players" value="3"><span>3</span></label><label class="choice"><input type="checkbox" name="players" value="4"><span>4</span></label></div>
+        </fieldset>
+        <div class="form-actions"><button type="submit" class="button primary" id="replay-run">Replay AI session <span class="arrow" aria-hidden="true">→</span></button><span class="meta">Recorded session · no AI connection</span></div>
+      </form>
+      <aside class="ledger" aria-labelledby="log-title">
+        <div class="panel-head"><h2 id="log-title">AI activity</h2><span class="meta" id="log-status" role="status">Run complete</span></div>
+        <ol class="log" id="run-log" aria-label="Recorded AI messages and tool calls" aria-live="polite">
+          <li><span class="meta">01</span><div><span class="kind">AI message</span><p>I’ll keep the standard setup and change how the fox and bear move.</p></div></li>
+          <li><span class="meta">02</span><div><span class="kind">Tool call · write_variant</span><p>Added diagonal leaps for foxes and three-square limits for bears.</p></div></li>
+          <li><span class="meta">03</span><div><span class="kind">Tool call · test_position</span><p>Checked fox leaps, bear range, and paths blocked by other pieces.</p></div></li>
+          <li><span class="meta">04</span><div><span class="kind">AI message</span><p>The checks passed. Animal Chess is ready for a two-player playtest.</p></div></li>
+        </ol>
+        <div class="paper-note"><p class="meta">Prompt note</p><p class="hand">The prompt and title are editable. The replay always shows the recorded two-player run.</p></div>
+      </aside>
+    </div>
+  </section>
+  <section class="folio" id="game" aria-labelledby="game-title" hidden>
+    <div class="view-head">
+      <p class="rubric meta">Chapter 03 / Game room</p>
+      <h1 class="view-title" id="game-title">King of the Hill</h1>
+    </div>
+    <div class="game-layout">
+      <div class="game-sheet">
+        <div class="diagram game-board">
+          <div class="ranks" aria-hidden="true"><span>8</span><span>7</span><span>6</span><span>5</span><span>4</span><span>3</span><span>2</span><span>1</span></div>
+          <div class="board" id="play-board" role="group" aria-label="Chessboard, White at the bottom" tabindex="-1"></div>
+          <div class="files" aria-hidden="true"><span>a</span><span>b</span><span>c</span><span>d</span><span>e</span><span>f</span><span>g</span><span>h</span></div>
+        </div>
+        <div class="timeline">
+          <div class="timeline-top"><label class="meta" for="move-slider">Position history</label><output class="meta" id="current-move" for="move-slider">Ply 6 / 6</output></div>
+          <input id="move-slider" type="range" min="0" max="6" value="6">
+          <div class="timeline-bottom"><span id="history-status" class="meta">Latest position</span><button type="button" class="button" id="back-to-latest" disabled>Return to latest</button></div>
+        </div>
+        <section class="moves" aria-labelledby="moves-title">
+          <div class="panel-head"><h2 id="moves-title">Activity</h2><span class="meta">Move record</span></div>
+          <ol class="activity" id="activity-list" reversed></ol>
+        </section>
+      </div>
+      <aside class="ledger" aria-label="Room notes">
+        <p class="turn meta" id="turn" role="status">White to move</p>
+        <h2>Board study</h2>
+        <ul class="seats">
+          <li><svg class="piece white" aria-hidden="true" viewBox="0 0 48 48"><use href="#piece-k" fill="#f9f4e7" stroke="#223b2c" stroke-width="1.5" stroke-linejoin="round"/></svg><span>White</span><span class="meta">You</span></li>
+          <li><svg class="piece black" aria-hidden="true" viewBox="0 0 48 48"><use href="#piece-k" fill="#223b2c" stroke="#f9f4e7" stroke-width="1.5" stroke-linejoin="round"/></svg><span>Black</span><span class="meta">Opponent</span></li>
+        </ul>
+        <div class="paper-note"><p class="meta">Margin note · Move 4</p><p class="hand">Try the bishop on c4. The marked squares show where it can land.</p><p class="meta">Local board study · one playable move</p></div>
+      </aside>
+    </div>
+  </section>
+</main>
+<footer class="wrap colophon meta"><span>Variant Forge / The Rulebook</span><span id="folio-number">Folio 01</span></footer>
+<script>
+  const views = ['home', 'designer', 'game'];
+  const navLinks = document.querySelectorAll('.nav a');
+  let activeView;
+  function setView() {
+    const requested = location.hash.slice(1);
+    const view = views.includes(requested) ? requested : (requested === 'main-content' ? activeView : 'home') ?? 'home';
+    if (activeView === view) return;
+    for (const id of views) document.getElementById(id).hidden = id !== view;
+    for (const link of navLinks) {
+      if (link.hash === `#${view}`) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+    document.getElementById('folio-number').textContent = `Folio 0${views.indexOf(view) + 1}`;
+    if (activeView) {
+      const heading = document.querySelector(`#${view} h1`);
+      heading.tabIndex = -1;
+      heading.focus({preventScroll: true});
+    }
+    activeView = view;
+    window.scrollTo(0, 0);
+  }
+  addEventListener('hashchange', setView);
+
+  const variants = [
+    {title: 'King of the Hill', players: '2 players', rule: 'Win by checkmate or by moving your king to one of the four central squares.', note: 'The hill', margin: 'Count the king only when it lands safely.', href: '#game', action: 'Open game room', position: '   r    ' + '        ' + '    k   ' + '        ' + '        ' + '  K  P  ' + ' P R  B ' + '        ', marks: ['d4','e4','d5','e5']},
+    {title: 'Animal Chess', players: '2 players', rule: 'Foxes leap exactly two squares diagonally. Bears move up to three squares in a straight line.', note: 'The fox', margin: 'A fox can leap over either side’s pieces.', href: '#designer', action: 'Open designer', position: 'r   k  r' + ' pp  pp ' + '  n     ' + '        ' + '   N    ' + '   P    ' + ' PP  PP ' + 'R   K  R', marks: ['b6','f6','b2','f2']},
+    {title: 'Three-Check', players: '2 players', rule: 'Deliver three checks to win. Checkmate still ends the game immediately.', note: 'The third check', margin: 'Checks count across the whole game, not just consecutive turns.', position: 'r   k   ' + 'p p  pp ' + '        ' + '    Q   ' + '        ' + '        ' + 'PPP  PPP' + 'R   K  R', marks: ['e8']},
+    {title: 'Four Corners', players: '4 players', rule: 'Four armies enter from separate corners. Keep your king on the board after the others fall.', note: 'Seat order', margin: 'Take turns clockwise around the board.', position: 'kr    RK' + 'pp    PP' + '        ' + '        ' + '        ' + '        ' + 'PP    pp' + 'KR    rk', marks: ['a8','h8','a1','h1'], corners: true}
+  ];
+  const files = 'abcdefgh';
+  const names = {p: 'pawn', r: 'rook', n: 'knight', b: 'bishop', q: 'queen', k: 'king'};
+  const svgNamespace = 'http://www.w3.org/2000/svg';
+  const squareAt = index => `${files[index % 8]}${8 - Math.floor(index / 8)}`;
+  const indexAt = square => (8 - Number(square[1])) * 8 + files.indexOf(square[0]);
+  function makePiece(code, side = code === code.toUpperCase() ? 'white' : 'black') {
+    const svg = document.createElementNS(svgNamespace, 'svg');
+    svg.setAttribute('class', `piece ${side}`);
+    svg.setAttribute('viewBox', '0 0 48 48');
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS(svgNamespace, 'use');
+    use.setAttribute('href', `#piece-${code.toLowerCase()}`);
+    use.setAttribute('stroke-width', '1.5');
+    use.setAttribute('stroke-linejoin', 'round');
+    use.setAttribute('stroke-linecap', 'round');
+    svg.append(use);
+    return svg;
+  }
+  const homeDiagram = document.getElementById('home-diagram');
+  const entries = document.querySelectorAll('[data-variant]');
+  function selectVariant(index) {
+    const v = variants[index];
+    entries.forEach((entry, i) => entry.setAttribute('aria-pressed', String(i === index)));
+    document.getElementById('plate-number').textContent = `Plate 0${index + 1}`;
+    document.getElementById('plate-players').textContent = v.players;
+    document.getElementById('plate-title').textContent = v.title;
+    document.getElementById('plate-rule').textContent = v.rule;
+    document.getElementById('plate-note-label').textContent = `Rule 0${index + 1} · ${v.note}`;
+    document.getElementById('plate-note').textContent = v.margin;
+    const action = document.getElementById('plate-action');
+    action.hidden = !v.href;
+    if (v.href) {
+      action.href = v.href;
+      action.firstChild.data = `${v.action} `;
+    }
+    homeDiagram.setAttribute('aria-label', `${v.title} position with ${v.marks.join(', ')} marked`);
+    renderBoard(homeDiagram.querySelector('.board'), v.position, { targets: new Set(v.marks), corners: v.corners });
+  }
+  entries.forEach((entry, i) => entry.addEventListener('click', () => selectVariant(i)));
+
+  const start = 'rnbqkbnrpppppppp' + ' '.repeat(32) + 'PPPPPPPPRNBQKBNR';
+  const moves = [
+    ['e2','e4','e4','White pawn to e4'], ['e7','e5','e5','Black pawn to e5'],
+    ['g1','f3','Nf3','White knight to f3'], ['b8','c6','Nc6','Black knight to c6'],
+    ['f1','c4','Bc4','White bishop to c4'], ['g8','f6','Nf6','Black knight to f6']
+  ];
+  function afterMove(position, from, to) {
+    const next = [...position];
+    next[indexAt(to)] = next[indexAt(from)];
+    next[indexAt(from)] = ' ';
+    return next.join('');
+  }
+  const positions = [start];
+  for (const [from, to] of moves) positions.push(afterMove(positions.at(-1), from, to));
+  const bishopTargets = new Set(['a6','b5','b3','d3','e2','f1','d5','e6','f7']);
+  let position = 6;
+  let selected = true;
+  const board = document.getElementById('play-board');
+  const slider = document.getElementById('move-slider');
+  const latest = document.getElementById('back-to-latest');
+  const activity = document.getElementById('activity-list');
+  const isLive = () => position === positions.length - 1;
+
+  function renderBoard(element, pieces, { targets = new Set(), source = null, last = [], playable = false, corners = false } = {}) {
+    const squares = document.createDocumentFragment();
+    for (let i = 0; i < 64; i++) {
+      const square = squareAt(i);
+      const code = pieces[i];
+      const occupied = code !== ' ';
+      const target = targets.has(square);
+      const isSource = playable && square === 'c4';
+      const interactive = playable && (target || isSource);
+      const cell = document.createElement(interactive ? 'button' : 'div');
+      cell.className = 'square';
+      if ((i + Math.floor(i / 8)) % 2) cell.classList.add('dark');
+      if (square === source) cell.classList.add('selected');
+      if (last.includes(square)) cell.classList.add('last');
+      if (target) cell.classList.add('target');
+      if (target && occupied) cell.classList.add('capture');
+      if (occupied) {
+        const side = corners && i >= 32 ? (i % 8 < 4 ? 'ochre' : 'blue') : undefined;
+        cell.append(makePiece(code, side));
+      }
+      if (element === board) {
+        const pieceName = occupied ? `${code === code.toUpperCase() ? 'White' : 'Black'} ${names[code.toLowerCase()]}` : 'empty';
+        cell.setAttribute('aria-label', `${square}, ${pieceName}${target ? ', legal destination' : ''}`);
+        if (!interactive) cell.setAttribute('role', 'img');
+      }
+      if (interactive) {
+        cell.type = 'button';
+        if (isSource) {
+          cell.draggable = selected;
+          cell.setAttribute('aria-pressed', String(selected));
+          cell.addEventListener('click', () => {
+            selected = !selected;
+            renderGame();
+            board.querySelector('[aria-pressed]')?.focus();
+          });
+          cell.addEventListener('dragstart', event => {
+            event.dataTransfer.setData('text/plain', 'c4');
+            event.dataTransfer.effectAllowed = 'move';
+          });
+        } else {
+          cell.addEventListener('click', () => playMove(square));
+          cell.addEventListener('dragover', event => { event.preventDefault(); cell.classList.add('over'); });
+          cell.addEventListener('dragleave', () => cell.classList.remove('over'));
+          cell.addEventListener('drop', event => {
+            event.preventDefault();
+            cell.classList.remove('over');
+            if (event.dataTransfer.getData('text/plain') === 'c4') playMove(square);
+          });
+        }
+      }
+      squares.append(cell);
+    }
+    element.replaceChildren(squares);
+  }
+  function playMove(target) {
+    if (!isLive() || position !== 6 || !selected || !bishopTargets.has(target)) return;
+    const capture = target === 'f7';
+    moves.push(['c4', target, `B${capture ? 'x' : ''}${target}${capture ? '+' : ''}`, capture ? 'White bishop captures on f7, check' : `White bishop to ${target}`]);
+    positions.push(afterMove(positions.at(-1), 'c4', target));
+    position++;
+    renderGame();
+    board.focus({preventScroll: true});
+  }
+  function renderGame() {
+    const playable = position === 6 && isLive();
+    renderBoard(board, positions[position], {
+      playable,
+      source: playable && selected ? 'c4' : null,
+      targets: playable && selected ? bishopTargets : undefined,
+      last: moves[position - 1]?.slice(0, 2)
+    });
+    const end = positions.length - 1;
+    slider.max = end;
+    slider.value = position;
+    slider.setAttribute('aria-valuetext', position ? `Ply ${position}: ${moves[position - 1][2]}` : 'Starting position');
+    document.getElementById('current-move').textContent = `Ply ${position} / ${end}`;
+    document.getElementById('history-status').textContent = isLive() ? 'Latest position' : position === 0 ? 'Starting position' : `Reviewing ${moves[position - 1][2]}`;
+    document.getElementById('turn').textContent = !isLive() ? 'Reviewing history' : position === 7 ? 'Black to move · study complete' : 'White to move';
+    latest.disabled = isLive();
+    const items = document.createDocumentFragment();
+    for (let i = moves.length - 1; i >= 0; i--) {
+      const [, , notation, description] = moves[i];
+      const row = document.createElement('li');
+      if (position === i + 1) row.setAttribute('aria-current', 'step');
+      const number = document.createElement('span');
+      number.className = 'meta';
+      number.textContent = `${Math.floor(i / 2) + 1}${i % 2 ? '…' : '.'}`;
+      const text = document.createElement('span');
+      text.textContent = description;
+      const mark = document.createElement('span');
+      mark.className = 'notation';
+      mark.textContent = notation;
+      row.append(number, text, mark);
+      items.append(row);
+    }
+    activity.replaceChildren(items);
+  }
+  slider.addEventListener('input', () => { position = slider.valueAsNumber; renderGame(); });
+  latest.addEventListener('click', () => { position = positions.length - 1; renderGame(); slider.focus(); });
+
+  const runRows = [...document.querySelectorAll('#run-log li')];
+  const runButton = document.getElementById('replay-run');
+  const runStatus = document.getElementById('log-status');
+  document.getElementById('design-form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      runStatus.textContent = 'Full transcript shown';
+      return;
+    }
+    runButton.disabled = true;
+    runStatus.textContent = 'Replaying run';
+    runRows.forEach((row, i) => { row.hidden = i !== 0; });
+    for (let i = 1; i < runRows.length; i++) {
+      setTimeout(() => {
+        runRows[i].hidden = false;
+        if (i === runRows.length - 1) {
+          runStatus.textContent = 'Run complete';
+          runButton.disabled = false;
+        }
+      }, i * 420);
+    }
+  });
+  selectVariant(0);
+  renderGame();
+  setView();
+</script>
+</body>
+</html>

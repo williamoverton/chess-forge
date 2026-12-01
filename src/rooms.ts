@@ -1,93 +1,68 @@
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
+import type { StatementSync } from 'node:sqlite';
 import type { BoardView, LastMove, Move, RoomHistory, RoomHistoryEntry, RoomHistoryPosition, RoomSnapshot } from '../shared/protocol.ts';
-import { db } from './db.ts';
+import { database } from './db.ts';
 import { runPlugin } from './engine/runtime.ts';
+import { problem } from './problem.ts';
 
-transaction(() => {
-  db.exec(`
-  CREATE TABLE IF NOT EXISTS rooms (
-    id TEXT PRIMARY KEY NOT NULL,
-    variant_id TEXT NOT NULL REFERENCES variants(id),
-    players INTEGER NOT NULL CHECK (players BETWEEN 2 AND 4),
-    state TEXT NOT NULL,
-    turn INTEGER NOT NULL DEFAULT 0 CHECK (turn >= 0 AND turn < players),
-    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
-    result TEXT
-  );
-  CREATE TABLE IF NOT EXISTS room_seats (
-    room_id TEXT NOT NULL REFERENCES rooms(id),
-    seat INTEGER NOT NULL CHECK (seat BETWEEN 0 AND 3),
-    token_hash TEXT NOT NULL,
-    nickname TEXT,
-    PRIMARY KEY (room_id, seat),
-    UNIQUE (room_id, token_hash)
-  );
-  CREATE TABLE IF NOT EXISTS room_history (
-    room_id TEXT NOT NULL REFERENCES rooms(id),
-    revision INTEGER NOT NULL CHECK (revision >= 0),
-    state TEXT NOT NULL,
-    turn INTEGER NOT NULL CHECK (turn BETWEEN 0 AND 3),
-    result TEXT,
-    actor INTEGER CHECK (actor BETWEEN 0 AND 3),
-    move TEXT,
-    CHECK ((actor IS NULL) = (move IS NULL)),
-    PRIMARY KEY (room_id, revision)
-  );
-  -- Older servers did not retain moves. Record only the current position of
-  -- rooms that already started, at their actual room revision.
-  INSERT INTO room_history (room_id, revision, state, turn, result)
-  SELECT r.id, r.revision, r.state, r.turn, r.result
-  FROM rooms AS r
-  WHERE NOT EXISTS (SELECT 1 FROM room_history WHERE room_id = r.id)
-    AND (r.result IS NOT NULL OR (SELECT COUNT(*) FROM room_seats WHERE room_id = r.id) = r.players);
-  `);
-  if (!db.prepare('PRAGMA table_info(room_seats)').all().some(column => column.name === 'nickname')) {
-    db.exec('ALTER TABLE room_seats ADD COLUMN nickname TEXT');
-  }
-});
+type RoomStatements = Record<
+  'variantById' | 'insertRoom' | 'insertSeat' | 'renameSeat' | 'namedSeats' | 'bumpRevision'
+  | 'roomById' | 'versionById' | 'applyVersion' | 'savePosition' | 'historyAfter' | 'historyPosition' | 'historyTransition',
+  StatementSync
+>;
 
-const variantById = db.prepare('SELECT counts, source FROM variants WHERE id = ?');
-const insertRoom = db.prepare('INSERT INTO rooms (id, variant_id, players, state) VALUES (?, ?, ?, ?)');
-const insertSeat = db.prepare('INSERT INTO room_seats (room_id, seat, token_hash) VALUES (?, ?, ?)');
-const renameSeat = db.prepare('UPDATE room_seats SET nickname = ? WHERE room_id = ? AND seat = ?');
-const namedSeats = db.prepare('SELECT seat, nickname FROM room_seats WHERE room_id = ? AND nickname IS NOT NULL');
-const bumpRevision = db.prepare('UPDATE rooms SET revision = revision + 1 WHERE id = ?');
-const roomById = db.prepare(`
-  SELECT r.id, v.title, v.rules, r.players, r.turn, r.revision, r.result, caller.seat,
-    (SELECT SUM(1 << seat) FROM room_seats WHERE room_id = r.id) AS occupied_mask
-  FROM rooms AS r JOIN variants AS v ON v.id = r.variant_id
-  LEFT JOIN room_seats AS caller ON caller.room_id = r.id AND caller.token_hash = ?
-  WHERE r.id = ?
-`);
-const versionById = db.prepare(`
-  SELECT r.state, v.source FROM rooms AS r JOIN variants AS v ON v.id = r.variant_id
-  WHERE r.id = ? AND r.revision = ?
-`);
-const applyVersion = db.prepare(`
-  UPDATE rooms SET state = ?, turn = ?, result = ?, revision = revision + 1
-  WHERE id = ? AND revision = ? AND result IS NULL
-`);
-const savePosition = db.prepare(`
-  INSERT INTO room_history (room_id, revision, state, turn, result, actor, move)
-  SELECT id, revision, state, turn, result, ?, ? FROM rooms WHERE id = ?
-`);
-const historyAfter = db.prepare(`
-  SELECT revision, actor, result, CASE WHEN actor = ? THEN move END AS move
-  FROM room_history WHERE room_id = ? AND revision > ? ORDER BY revision
-`);
-const historyPosition = db.prepare(`
-  SELECT h.state, h.turn, h.result, v.source
-  FROM room_history AS h
-  JOIN rooms AS r ON r.id = h.room_id
-  JOIN variants AS v ON v.id = r.variant_id
-  WHERE h.room_id = ? AND h.revision = ?
-`);
-const historyTransition = db.prepare(`
-  SELECT h.actor, h.move, previous.state
-  FROM room_history AS h
-  JOIN room_history AS previous ON previous.room_id = h.room_id AND previous.revision = h.revision - 1
-  WHERE h.room_id = ? AND h.revision = ? AND h.actor IS NOT NULL
-`);
+function prepareStatements(): RoomStatements {
+  const db = database();
+  return {
+    variantById: db.prepare('SELECT counts, source FROM variants WHERE id = ?'),
+    insertRoom: db.prepare('INSERT INTO rooms (id, variant_id, players, state) VALUES (?, ?, ?, ?)'),
+    insertSeat: db.prepare('INSERT INTO room_seats (room_id, seat, token_hash) VALUES (?, ?, ?)'),
+    renameSeat: db.prepare('UPDATE room_seats SET nickname = ? WHERE room_id = ? AND seat = ?'),
+    namedSeats: db.prepare('SELECT seat, nickname FROM room_seats WHERE room_id = ? AND nickname IS NOT NULL'),
+    bumpRevision: db.prepare('UPDATE rooms SET revision = revision + 1 WHERE id = ?'),
+    roomById: db.prepare(`
+      SELECT r.id, v.title, v.rules, r.players, r.turn, r.revision, r.result, caller.seat,
+        (SELECT SUM(1 << seat) FROM room_seats WHERE room_id = r.id) AS occupied_mask
+      FROM rooms AS r JOIN variants AS v ON v.id = r.variant_id
+      LEFT JOIN room_seats AS caller ON caller.room_id = r.id AND caller.token_hash = ?
+      WHERE r.id = ?
+    `),
+    versionById: db.prepare(`
+      SELECT r.state, v.source FROM rooms AS r JOIN variants AS v ON v.id = r.variant_id
+      WHERE r.id = ? AND r.revision = ?
+    `),
+    applyVersion: db.prepare(`
+      UPDATE rooms SET state = ?, turn = ?, result = ?, revision = revision + 1
+      WHERE id = ? AND revision = ? AND result IS NULL
+    `),
+    savePosition: db.prepare(`
+      INSERT INTO room_history (room_id, revision, state, turn, result, actor, move)
+      SELECT id, revision, state, turn, result, ?, ? FROM rooms WHERE id = ?
+    `),
+    historyAfter: db.prepare(`
+      SELECT revision, actor, result, CASE WHEN actor = ? THEN move END AS move
+      FROM room_history WHERE room_id = ? AND revision > ? ORDER BY revision
+    `),
+    historyPosition: db.prepare(`
+      SELECT h.state, h.turn, h.result, v.source
+      FROM room_history AS h
+      JOIN rooms AS r ON r.id = h.room_id
+      JOIN variants AS v ON v.id = r.variant_id
+      WHERE h.room_id = ? AND h.revision = ?
+    `),
+    historyTransition: db.prepare(`
+      SELECT h.actor, h.move, previous.state
+      FROM room_history AS h
+      JOIN room_history AS previous ON previous.room_id = h.room_id AND previous.revision = h.revision - 1
+      WHERE h.room_id = ? AND h.revision = ? AND h.actor IS NOT NULL
+    `),
+  };
+}
+
+let statements: RoomStatements | undefined;
+function sql() {
+  return statements ??= prepareStatements();
+}
 
 type Room = {
   id: string;
@@ -113,13 +88,15 @@ type Version = {
 
 // Repeated polls share one projection per seat (including spectators) per revision.
 // This cache is only an optimization; the database determines the current revision.
-const versions = new Map<string, Version>();
-const maxCachedRooms = 64;
-const applying = new Map<string, number>();
-
-function problem(status: number, message: string) {
-  return Object.assign(new Error(message), { status });
+declare global {
+  var chessForgeRooms: { versions: Map<string, Version>; applying: Map<string, number> } | undefined;
 }
+
+const { versions, applying } = globalThis.chessForgeRooms ??= {
+  versions: new Map<string, Version>(),
+  applying: new Map<string, number>(),
+};
+const maxCachedRooms = 64;
 
 function staleMove() {
   return problem(409, 'The room has changed. Refresh and try again.');
@@ -135,11 +112,12 @@ function callerHash(token: string) {
 
 function reserveSeat(id: string, seat: number) {
   const token = randomBytes(32).toString('base64url');
-  insertSeat.run(id, seat, digest(token));
+  sql().insertSeat.run(id, seat, digest(token));
   return token;
 }
 
 function transaction<T>(work: () => T): T {
+  const db = database();
   db.exec('BEGIN IMMEDIATE');
   try {
     const result = work();
@@ -152,7 +130,7 @@ function transaction<T>(work: () => T): T {
 }
 
 function readRoom(id: string, hash: string | null) {
-  const room = roomById.get(hash, id) as Room | undefined;
+  const room = sql().roomById.get(hash, id) as Room | undefined;
   if (!room) throw problem(404, 'Room not found.');
   return room;
 }
@@ -177,7 +155,7 @@ function position(state: unknown): Position {
 }
 
 function readTransition(id: string, revision: number): Transition | null {
-  const row = historyTransition.get(id, revision) as { actor: number; move: string; state: string } | undefined;
+  const row = sql().historyTransition.get(id, revision) as { actor: number; move: string; state: string } | undefined;
   if (!row) return null;
   const { from, to } = JSON.parse(row.move) as LastMove;
   return { actor: row.actor, move: { from, to }, before: position(JSON.parse(row.state)) };
@@ -186,7 +164,7 @@ function readTransition(id: string, revision: number): Transition | null {
 function readVersion(room: Room) {
   const cached = versions.get(room.id);
   if (cached?.revision === room.revision) return cacheVersion(room.id, cached);
-  const row = versionById.get(room.id, room.revision) as { state: string; source: string } | undefined;
+  const row = sql().versionById.get(room.id, room.revision) as { state: string; source: string } | undefined;
   if (!row) return undefined;
   return cacheVersion(room.id, {
     revision: room.revision, position: position(JSON.parse(row.state)), source: row.source,
@@ -286,7 +264,7 @@ function snapshot(room: Room, projected: Projection | null): RoomSnapshot {
   const { id, title, rules, players, seat, turn, revision, result, occupied_mask } = room;
   // Names can change without invalidating a gameplay projection.
   const nicknames = new Array<string | null>(players).fill(null);
-  for (const { seat, nickname } of namedSeats.all(id) as { seat: number; nickname: string }[]) {
+  for (const { seat, nickname } of sql().namedSeats.all(id) as { seat: number; nickname: string }[]) {
     nicknames[seat] = nickname;
   }
   return {
@@ -319,7 +297,7 @@ function parseHistoryRevision(value: string | undefined, minimum: number) {
 function getHistory(id: string, hash: string | null, after?: string[]): RoomHistory {
   const revision = after === undefined ? -1 : parseHistoryRevision(after.length === 1 ? after[0] : undefined, -1);
   const { seat } = readRoom(id, hash);
-  const rows = historyAfter.all(seat, id, revision) as (Omit<RoomHistoryEntry, 'move'> & { move: string | null })[];
+  const rows = sql().historyAfter.all(seat, id, revision) as (Omit<RoomHistoryEntry, 'move'> & { move: string | null })[];
   return {
     entries: rows.map(({ revision, actor, result, move }) =>
       move === null ? { revision, actor, result } : { revision, actor, result, move: JSON.parse(move) }),
@@ -329,7 +307,7 @@ function getHistory(id: string, hash: string | null, after?: string[]): RoomHist
 async function getHistoryPosition(id: string, hash: string | null, value: string): Promise<RoomHistoryPosition> {
   const revision = parseHistoryRevision(value, 0);
   const { seat, players } = readRoom(id, hash);
-  const row = historyPosition.get(id, revision) as {
+  const row = sql().historyPosition.get(id, revision) as {
     state: string; turn: number; result: string | null; source: string;
   } | undefined;
   if (!row) throw problem(404, 'Room position not found.');
@@ -355,6 +333,7 @@ async function createRoom(body: unknown) {
       typeof players !== 'number' || !Number.isInteger(players) || players < 2 || players > 4) {
     throw problem(400, 'Choose a variant and a player count between 2 and 4.');
   }
+  const { variantById, insertRoom } = sql();
   const variant = variantById.get(variantId) as { counts: string; source: string } | undefined;
   if (!variant) throw problem(404, 'Variant not found.');
   if (!(JSON.parse(variant.counts) as number[]).includes(players)) {
@@ -370,6 +349,7 @@ async function createRoom(body: unknown) {
 }
 
 function joinRoom(id: string, token: string, hash: string | null) {
+  const { bumpRevision, savePosition } = sql();
   return transaction(() => {
     const room = readRoom(id, hash);
     if (room.seat !== null) return { token };
@@ -396,7 +376,7 @@ function setNickname(id: string, body: unknown, hash: string | null) {
   if (!nickname.length || nickname.length > 32) {
     throw problem(400, 'Enter a nickname between 1 and 32 characters.');
   }
-  renameSeat.run(nickname, id, seat);
+  sql().renameSeat.run(nickname, id, seat);
   return { nickname };
 }
 
@@ -437,6 +417,7 @@ async function moveInRoom(id: string, body: unknown, hash: string | null) {
     const projected = await projection(next, nextVersion);
     const state = JSON.stringify(nextVersion.position.state);
     const details = JSON.stringify({ from, to, label });
+    const { applyVersion, savePosition } = sql();
     transaction(() => {
       const { changes } = applyVersion.run(state, next.turn, next.result, id, revision);
       if (changes !== 1) throw staleMove();

@@ -1,10 +1,9 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { StatementSync } from 'node:sqlite';
-import { db } from './db.ts';
+import { database } from './db.ts';
 import { generate, GenerationFailure, type GenerationAttempt } from './agent/generate.ts';
 import { RunFeed, type FeedEvent } from './feed.ts';
-
-export function problem(status: number, message: string) { return Object.assign(new Error(message), { status }); }
+import { problem } from './problem.ts';
 
 type Status = 'running' | 'done' | 'failed';
 type DraftRow = { title: string | null; rules: string | null; counts: string | null; revision: number };
@@ -12,59 +11,81 @@ type GenerationRow = { revision: number; status: Status; variantId: string | nul
 type Brief = Parameters<typeof generate>[0];
 type Run = { attemptId: string; feed: RunFeed; active: boolean; storageError?: string };
 type LogFields = Record<string, string | number | boolean>;
-const recentRuns = new Map<string, Run>();
+
+declare global {
+  var chessForgeRuns: Map<string, Run> | undefined;
+}
+
+const recentRuns = globalThis.chessForgeRuns ??= new Map<string, Run>();
 const MAX_RECENT_RUNS = 16;
 const MAX_CONCURRENT_GENERATIONS = 10;
 const hasCapacity = `(SELECT COUNT(*) FROM generations WHERE status='running') < ${MAX_CONCURRENT_GENERATIONS}`;
 const AGENT_BUSY = 'All creation agents are busy. Try again when one finishes.';
 
-const readStatus = db.prepare(`
-  SELECT revision, status, variant_id AS variantId, error, title, rules, counts, attempt_id AS attemptId
-  FROM generations WHERE id=? AND token_hash=?
-`);
-const readGeneration = db.prepare(`
-  SELECT revision, status, variant_id AS variantId FROM generations WHERE id=? AND token_hash=?
-`);
-const readFeed = db.prepare(`
-  SELECT status, attempt_id AS attemptId, feed, feed_seq AS feedSeq FROM generations WHERE id=? AND token_hash=?
-`);
-const readDraft = db.prepare(`
-  SELECT revision, title, rules, counts, source FROM generations WHERE id=? AND token_hash=?
-`);
-const start = db.prepare(`
-  INSERT INTO generations(id, status, token_hash, attempt_id)
-  SELECT ?, 'running', ?, ? WHERE ${hasCapacity}
-`);
-const readVariantTitle = db.prepare('SELECT title FROM variants WHERE id=?');
-const fork = db.prepare(`
-  INSERT INTO generations(id, status, token_hash, revision, title, title_locked, rules, counts, source, prompt)
-  SELECT ?, 'done', ?, 1, ?, 1, rules, counts, source, '' FROM variants WHERE id=?
-`);
-// Reserve a sequence number at each edit boundary, even if the new attempt has emitted nothing yet.
-const beginEdit = db.prepare(`
-  UPDATE generations SET status='running', error=NULL, attempt_id=?, feed='[]', feed_seq=feed_seq+1
-  WHERE id=? AND revision=? AND status<>'running' AND ${hasCapacity}
-  RETURNING continuation_id AS priorAttemptId, feed_seq AS feedSeq, title_locked AS titleLocked
-`);
-const finish = db.prepare(`
-  UPDATE generations SET status='done', error=NULL, revision=revision+1, variant_id=NULL,
-    title=?, rules=?, counts=?, source=?, prompt=?, continuation_id=attempt_id
-  WHERE id=? AND revision=? AND attempt_id=? AND status='running'
-`);
-const fail = db.prepare(`
-  UPDATE generations SET status='failed', error=? WHERE id=? AND revision=? AND attempt_id=? AND status='running'
-`);
-const saveFeed = db.prepare(`
-  UPDATE generations SET feed=?, feed_seq=? WHERE id=? AND revision=? AND attempt_id=? AND status='running'
-`);
-const insertVariant = db.prepare(`
-  INSERT INTO variants(id, title, rules, counts, source, prompt)
-  SELECT ?, title, rules, counts, source, prompt FROM generations WHERE id=? AND revision=?
-`);
-const markPublished = db.prepare(`
-  UPDATE generations SET variant_id=?
-  WHERE id=? AND revision=? AND variant_id IS NULL AND status<>'running'
-`);
+type GenerationStatements = Record<
+  'readStatus' | 'readGeneration' | 'readFeed' | 'readDraft' | 'start' | 'readVariantTitle' | 'fork'
+  | 'beginEdit' | 'finish' | 'fail' | 'saveFeed' | 'insertVariant' | 'markPublished',
+  StatementSync
+>;
+
+// Defer SQLite initialization until a serving request or the startup hook.
+function prepareStatements(): GenerationStatements {
+  const db = database();
+  return {
+    readStatus: db.prepare(`
+      SELECT revision, status, variant_id AS variantId, error, title, rules, counts, attempt_id AS attemptId
+      FROM generations WHERE id=? AND token_hash=?
+    `),
+    readGeneration: db.prepare(`
+      SELECT revision, status, variant_id AS variantId FROM generations WHERE id=? AND token_hash=?
+    `),
+    readFeed: db.prepare(`
+      SELECT status, attempt_id AS attemptId, feed, feed_seq AS feedSeq FROM generations WHERE id=? AND token_hash=?
+    `),
+    readDraft: db.prepare(`
+      SELECT revision, title, rules, counts, source FROM generations WHERE id=? AND token_hash=?
+    `),
+    start: db.prepare(`
+      INSERT INTO generations(id, status, token_hash, attempt_id)
+      SELECT ?, 'running', ?, ? WHERE ${hasCapacity}
+    `),
+    readVariantTitle: db.prepare('SELECT title FROM variants WHERE id=?'),
+    fork: db.prepare(`
+      INSERT INTO generations(id, status, token_hash, revision, title, title_locked, rules, counts, source, prompt)
+      SELECT ?, 'done', ?, 1, ?, 1, rules, counts, source, '' FROM variants WHERE id=?
+    `),
+    // Reserve a sequence at each edit boundary even if the new attempt has emitted nothing yet.
+    beginEdit: db.prepare(`
+      UPDATE generations SET status='running', error=NULL, attempt_id=?, feed='[]', feed_seq=feed_seq+1
+      WHERE id=? AND revision=? AND status<>'running' AND ${hasCapacity}
+      RETURNING continuation_id AS priorAttemptId, feed_seq AS feedSeq, title_locked AS titleLocked
+    `),
+    finish: db.prepare(`
+      UPDATE generations SET status='done', error=NULL, revision=revision+1, variant_id=NULL,
+        title=?, rules=?, counts=?, source=?, prompt=?, continuation_id=attempt_id
+      WHERE id=? AND revision=? AND attempt_id=? AND status='running'
+    `),
+    fail: db.prepare(`
+      UPDATE generations SET status='failed', error=? WHERE id=? AND revision=? AND attempt_id=? AND status='running'
+    `),
+    saveFeed: db.prepare(`
+      UPDATE generations SET feed=?, feed_seq=? WHERE id=? AND revision=? AND attempt_id=? AND status='running'
+    `),
+    insertVariant: db.prepare(`
+      INSERT INTO variants(id, title, rules, counts, source, prompt)
+      SELECT ?, title, rules, counts, source, prompt FROM generations WHERE id=? AND revision=?
+    `),
+    markPublished: db.prepare(`
+      UPDATE generations SET variant_id=?
+      WHERE id=? AND revision=? AND variant_id IS NULL AND status<>'running'
+    `),
+  };
+}
+
+let statements: GenerationStatements | undefined;
+function sql() {
+  return statements ??= prepareStatements();
+}
 
 function digest(token: string) {
   return createHash('sha256').update(token).digest('hex');
@@ -108,6 +129,7 @@ function sqliteFields(err: unknown): LogFields {
 }
 
 function runGeneration(attempt: GenerationAttempt, brief: Brief, feedSeq: number) {
+  const { saveFeed, fail, finish } = sql();
   const { generationId: id, attemptId, baseRevision: revision } = attempt;
   const operation = revision === 0 ? 'create' : 'edit';
   const log = (event: string, fields: LogFields = {}) => {
@@ -174,8 +196,10 @@ function runGeneration(attempt: GenerationAttempt, brief: Brief, feedSeq: number
 }
 
 export function startGeneration(body: Record<string, unknown>) {
-  const { prompt, counts, title = '' } = body;
-  if (typeof title !== 'string' || title.trim().length > 120 || !validPrompt(prompt) ||
+  const { prompt, counts } = body;
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  if (!title || title.length > 120) throw problem(400, 'Enter a variant title of at most 120 characters.');
+  if (!validPrompt(prompt) ||
       !Array.isArray(counts) || !counts.length || counts.length > 3 ||
       !counts.every(n => [2, 3, 4].includes(n)) || new Set(counts).size !== counts.length)
     throw problem(400, 'Enter a prompt and select one or more player counts (2–4).');
@@ -183,8 +207,8 @@ export function startGeneration(body: Record<string, unknown>) {
   const id = randomUUID();
   const token = randomBytes(32).toString('base64url');
   const attemptId = randomUUID();
-  if (!start.run(id, digest(token), attemptId).changes) throw problem(503, AGENT_BUSY);
-  runGeneration({ generationId: id, attemptId, baseRevision: 0 }, { title: title.trim(), prompt: prompt.trim(), counts }, 0);
+  if (!sql().start.run(id, digest(token), attemptId).changes) throw problem(503, AGENT_BUSY);
+  runGeneration({ generationId: id, attemptId, baseRevision: 0 }, { title, prompt: prompt.trim(), counts }, 0);
   return { id, token, runId: attemptId };
 }
 
@@ -192,6 +216,7 @@ export function forkVariant(variantId: string, body: Record<string, unknown>) {
   const title = typeof body.title === 'string' ? body.title.trim() : '';
   if (!title || title.length > 120)
     throw problem(400, 'Enter a fork title of at most 120 characters.');
+  const { readVariantTitle, fork } = sql();
   const original = readVariantTitle.get(variantId);
   if (!original) throw problem(404, 'Variant not found.');
   if (title.toLowerCase() === String(original.title).trim().toLowerCase())
@@ -206,7 +231,7 @@ export function forkVariant(variantId: string, body: Record<string, unknown>) {
 export function generationStatus(id: string, token: string) {
   const row = owned<GenerationRow & DraftRow & {
     error: string | null; attemptId: string | null;
-  }>(readStatus, id, token);
+  }>(sql().readStatus, id, token);
   const { status, variantId, error } = row;
   const draft = draftOf(row);
   const cached = recentRuns.get(id);
@@ -221,7 +246,7 @@ export function generationStatus(id: string, token: string) {
 }
 
 export function generationEvents(id: string, token: string, lastEventId: string | undefined) {
-  const row = owned<{ status: Status; attemptId: string | null; feed: string; feedSeq: number }>(readFeed, id, token);
+  const row = owned<{ status: Status; attemptId: string | null; feed: string; feedSeq: number }>(sql().readFeed, id, token);
   const cached = recentRuns.get(id);
   const feed = cached && cached.attemptId === row.attemptId ? cached.feed
     : new RunFeed(row.attemptId, row.feedSeq, JSON.parse(row.feed) as FeedEvent[], row.status !== 'running');
@@ -229,7 +254,7 @@ export function generationEvents(id: string, token: string, lastEventId: string 
 }
 
 export function draftForTest(id: string, token: string, revision: unknown) {
-  const row = owned<DraftRow & { source: string | null }>(readDraft, id, token);
+  const row = owned<DraftRow & { source: string | null }>(sql().readDraft, id, token);
   requireRevision(row.revision, revision);
   const draft = draftOf(row);
   if (!draft || row.source === null) throw problem(409, 'Draft is not ready.');
@@ -241,6 +266,7 @@ export function editGeneration(id: string, token: string, body: Record<string, u
   if (!validPrompt(body.prompt)) throw problem(400, 'Enter revision instructions of at most 8,000 characters.');
   requireAgent();
   const attemptId = randomUUID();
+  const { beginEdit, readGeneration } = sql();
   const claimed = beginEdit.get(attemptId, id, revision) as {
     priorAttemptId: string | null; feedSeq: number; titleLocked: number;
   } | undefined;
@@ -258,6 +284,8 @@ export function editGeneration(id: string, token: string, body: Record<string, u
 }
 
 export function publishGeneration(id: string, token: string, body: Record<string, unknown>) {
+  const db = database();
+  const { readGeneration, insertVariant, markPublished } = sql();
   db.exec('BEGIN IMMEDIATE');
   try {
     const row = owned<GenerationRow>(readGeneration, id, token);
@@ -276,13 +304,4 @@ export function publishGeneration(id: string, token: string, body: Record<string
     db.exec('ROLLBACK');
     throw err;
   }
-}
-export function gallery() {
-  return db.prepare('SELECT id,title,rules,counts FROM variants ORDER BY rowid DESC').all().map(row => ({...row,counts:JSON.parse(String(row.counts))}));
-}
-
-export function publishedRulebook(id: string): string {
-  const row = db.prepare('SELECT rules FROM variants WHERE id=?').get(id);
-  if (!row) throw problem(404, 'Variant not found.');
-  return String(row.rules);
 }

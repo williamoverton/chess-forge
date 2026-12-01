@@ -1,5 +1,7 @@
 node_modules/
 data/
-public/main.js
+.next/
+*.tsbuildinfo
+next-env.d.ts
 .env
 *.log

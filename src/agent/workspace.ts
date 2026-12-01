@@ -1,4 +1,5 @@
 import { readdir, readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { MAX_SOURCE_BYTES } from '../engine/runtime.ts';
 
 // The host loads only trusted reference files. All model-supplied paths below
@@ -15,14 +16,14 @@ export type WorkspaceCheckpoint = {
 };
 
 export async function createWorkspace(existingSource?: string, existingRules?: string) {
-  const docs = new URL('../../docs/engine.md', import.meta.url);
-  const dir = new URL('../../examples/', import.meta.url);
+  const docs = resolve('docs/engine.md');
+  const dir = resolve('examples');
   const examples = (await readdir(dir, { withFileTypes: true }))
     .filter(file => file.isFile() && /^[\w-]+\.js$/.test(file.name))
     .sort((a, b) => a.name.localeCompare(b.name));
   const references = await Promise.all([
     readFile(docs, 'utf8').then(text => ['docs/engine.md', text] as const),
-    ...examples.map(file => readFile(new URL(file.name, dir), 'utf8')
+    ...examples.map(file => readFile(resolve(dir, file.name), 'utf8')
       .then(text => [`examples/${file.name}`, text] as const)),
   ]);
   const referenceFiles = new Map<string, string>(references);

@@ -1,7 +1,8 @@
 import { randomInt } from 'node:crypto';
 import type { BoardView, Move, RoomSnapshot } from '../shared/protocol.ts';
 import { MAX_SEATS, runPlugin, type PluginMethod } from './engine/runtime.ts';
-import { draftForTest, problem } from './generations.ts';
+import { draftForTest } from './generations.ts';
+import { problem } from './problem.ts';
 
 const SESSION_TTL_MS = 30 * 60 * 1000;
 const MAX_SESSIONS = 16;
@@ -14,11 +15,30 @@ type Session = {
   expiresAt: number;
 };
 
-const sessions = new Map<string, Session>();
-const pending = new Set<string>();
-// Never reuse a test revision after resetting or evicting a session. A random
-// starting point also keeps a newly started process from reusing old revisions.
-let nextRevision = randomInt(2 ** 47);
+type PlaytestState = {
+  sessions: Map<string, Session>;
+  pending: Set<string>;
+  nextRevision: number;
+};
+
+declare global {
+  var chessForgePlaytests: PlaytestState | undefined;
+}
+
+function createPlaytestState(): PlaytestState {
+  const sessions = new Map<string, Session>();
+  setInterval(() => {
+    const now = Date.now();
+    for (const [id, session] of sessions) {
+      if (session.expiresAt <= now) sessions.delete(id);
+    }
+  }, SESSION_TTL_MS).unref();
+  // Avoid reusing an old test revision, even after a process restart.
+  return { sessions, pending: new Set(), nextRevision: randomInt(2 ** 47) };
+}
+
+const tests = globalThis.chessForgePlaytests ??= createPlaytestState();
+const { sessions, pending } = tests;
 
 function sessionFor(id: string) {
   const session = sessions.get(id);
@@ -28,10 +48,6 @@ function sessionFor(id: string) {
   }
   return session;
 }
-
-setInterval(() => {
-  for (const id of sessions.keys()) sessionFor(id);
-}, SESSION_TTL_MS).unref();
 
 const STALE_TEST = 'This playtest has changed or expired. Start a new playtest.';
 
@@ -116,7 +132,7 @@ export async function playtest(id: string, token: string, body: Record<string, u
       id, title: draft.title, rules: draft.rules, players,
       occupied: Array.from({ length: players }, () => true),
       seat: turn, phase: result === null ? 'playing' : 'finished', turn,
-      revision: nextRevision++, view, moves, result,
+      revision: tests.nextRevision++, view, moves, result,
     };
     sessions.delete(id);
     sessions.set(id, { draftRevision: draft.revision, state, snapshot, expiresAt: Date.now() + SESSION_TTL_MS });
