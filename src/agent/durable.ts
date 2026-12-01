@@ -1,7 +1,8 @@
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context';
-import { createAssistantMessageEventStream, type AssistantMessage } from '@earendil-works/pi-ai';
+import { createAssistantMessageEventStream, type AssistantMessage, type ThinkingContent } from '@earendil-works/pi-ai';
+import { decodeThinkingSignature } from '@earendil-works/pi-ai/api/openai-completions-reasoning';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { openrouterProvider } from '@earendil-works/pi-ai/providers/openrouter';
 import {
@@ -69,6 +70,7 @@ const NOTE_OPEN = '<designer-note>';
 const NOTE_CLOSE = '</designer-note>';
 const MAX_PUBLIC_TEXT = 320;
 const MAX_TEXT_BUFFER = 1024;
+const MAX_REASONING_TEXT = 4096;
 
 function publicProse(text: string) {
   // Fail closed on multiline text, code, markup, serialized payloads and secret-shaped strings.
@@ -80,6 +82,42 @@ function publicProse(text: string) {
     && !/\b(?:sk|ghp|gho|xox[baprs])[-_][\p{L}\p{N}-]+/iu.test(text)
     && !/\b(?:api[ -]?key|authorization|bearer|credential|password|private[ -]key|secret|system prompt|tool payload)\b/iu.test(text)
     && !/[\p{L}\p{N}-]{32,}/u.test(text);
+}
+
+function reasoningForFeed(block: ThinkingContent, content: string, apiKey: string, limit: number) {
+  if (block.redacted) return '';
+  const replay = decodeThinkingSignature(block.thinkingSignature);
+  if (block.thinkingSignature && (!replay || replay.kind === 'opaque')) return '';
+
+  // Look beyond the display limit so truncation cannot expose the start of a split key.
+  const scanLimit = limit + apiKey.length;
+  let text = content.slice(0, scanLimit);
+  if (replay?.kind === 'details') {
+    // Pi combines OpenRouter's details into one finalized block. Never publish any part of a mixed opaque block.
+    if (replay.details.some(detail => detail.type === 'reasoning.encrypted' || detail.redacted === true)) return '';
+    // Some OpenRouter backends send only the structured text or summary, with no plain reasoning deltas.
+    if (!/\S/u.test(text)) {
+      text = '';
+      for (const detail of replay.details) {
+        const prose = detail.type === 'reasoning.text' ? detail.text
+          : detail.type === 'reasoning.summary' ? detail.summary : '';
+        if (prose) {
+          if (text) text += '\n\n'.slice(0, scanLimit - text.length);
+          text += prose.slice(0, scanLimit - text.length);
+        }
+        if (text.length >= scanLimit) break;
+      }
+    }
+  }
+  const truncated = text.length > limit;
+  const crossing = text.indexOf(apiKey, Math.max(0, limit - apiKey.length + 1));
+  const endOfRawText = crossing >= 0 && crossing < limit ? crossing : limit;
+  text = (text.slice(0, endOfRawText).replaceAll(apiKey, '[redacted]')
+    + (endOfRawText < limit ? '[redacted]' : '')).trim();
+  if (text.length <= limit && !truncated) return text;
+  if (!text) return '';
+  const end = Math.min(text.length, limit - 1);
+  return text.slice(0, /[\uD800-\uDBFF]/u.test(text[end - 1] ?? '') ? end - 1 : end).trimEnd() + '…';
 }
 
 export async function runDurable(attempt: DurableAttempt, options: Options): Promise<void> {
@@ -120,6 +158,7 @@ export async function runDurable(attempt: DurableAttempt, options: Options): Pro
       let sent = false;
       let lastPublicText: string | undefined;
       let textIndex: number | undefined;
+      let reasoningLength = 0;
       const show = (candidate: string) => {
         const prose = candidate.trim();
         if (!live || prose === lastPublicText || !publicProse(prose)
@@ -168,6 +207,21 @@ export async function runDurable(attempt: DurableAttempt, options: Options): Pro
               for (const paragraph of text.split(/\r?\n[ \t]*\r?\n/u)) show(paragraph);
             }
             textIndex = undefined;
+          }
+          if (live && event.type === 'thinking_end' && reasoningLength < MAX_REASONING_TEXT) {
+            // Deltas are not publishable: an opaque signature or redaction may arrive at block end.
+            const block = event.partial.content[event.contentIndex];
+            if (block?.type === 'thinking') {
+              const separator = reasoningLength ? '\n\n' : '';
+              const remaining = MAX_REASONING_TEXT - reasoningLength - separator.length;
+              if (remaining > 0) {
+                const reasoning = reasoningForFeed(block, event.content, apiKey, remaining);
+                if (reasoning) {
+                  reasoningLength += separator.length + reasoning.length;
+                  publish({ kind: 'reasoning', turn: turns, text: separator + reasoning });
+                }
+              }
+            }
           }
           safe.push(event);
         }

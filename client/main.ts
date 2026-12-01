@@ -14,12 +14,14 @@ const variantDetails = el('variant-details');
 const variantStatus = el('variant-status');
 const variantRoomStatus = el('variant-room-status');
 const variantPlayers = el<HTMLSelectElement>('variant-players');
+const variantPreviewBoard = el('variant-preview-board');
+const variantPreviewStatus = el('variant-preview-status');
 const createVariantRoom = el<HTMLButtonElement>('create-variant-room-button');
 const reloadVariant = el<HTMLButtonElement>('reload-variant');
 const roomPanel = el('room');
 const draftPanel = el('draft');
 const boardArea = el('board-area');
-const resumeDraft = el<HTMLButtonElement>('resume-draft');
+const resumeDraft = el<HTMLAnchorElement>('resume-draft');
 const refreshDraftButton = el<HTMLButtonElement>('refresh-draft');
 const editDraftForm = el<HTMLFormElement>('edit-draft-form');
 const editDraftFields = el<HTMLFieldSetElement>('edit-draft-fields');
@@ -54,13 +56,13 @@ async function api<T>(url: string, options: { body?: object; token?: string; sig
   });
   const data = await response.json().catch(() => null);
   if (!response.ok || data === null) {
-    throw new ApiError(typeof data?.error === 'string' ? data.error : 'The server did not return a usable response.', response.status);
+    throw new ApiError(typeof data?.error === 'string' ? data.error : "The server didn't send a usable response.", response.status);
   }
   return data as T;
 }
 
 function errorText(error: unknown): string {
-  return error instanceof ApiError ? error.message : 'Could not reach the server. Check your connection.';
+  return error instanceof ApiError ? error.message : "Couldn't reach the server. Check your connection.";
 }
 
 function message(node: HTMLElement, text: string, error = false) {
@@ -137,26 +139,72 @@ function rememberDraft(id: string, token: string) {
 }
 
 function updateResumeDraft() {
-  resumeDraft.hidden = !recentDraft || !draftToken(recentDraft);
+  const id = recentDraft;
+  if (id && draftToken(id)) {
+    resumeDraft.href = routePath('drafts', id);
+    resumeDraft.hidden = false;
+  } else {
+    resumeDraft.hidden = true;
+    resumeDraft.removeAttribute('href');
+  }
 }
 
 let room: RoomSession | null = null;
 let draft: DraftSession | null = null;
 let selectedVariant: { id: string } | null = null;
+let variantPreviewRequest: AbortController | null = null;
+let variantPreviewView: BoardView | null = null;
 let creatingRoom = false;
 let galleryRequest = 0;
 let gallery = new Map<string, VariantView>();
 let galleryLoading = true;
 let galleryError: string | null = null;
 
+function clearVariantPreview() {
+  variantPreviewRequest?.abort();
+  variantPreviewRequest = null;
+  variantPreviewView = null;
+  variantPreviewBoard.hidden = true;
+  variantPreviewBoard.replaceChildren();
+  variantPreviewStatus.textContent = '';
+  variantPreviewStatus.classList.remove('error');
+}
+
+async function loadVariantPreview() {
+  if (!selectedVariant || variantDetails.hidden) return;
+  const { id } = selectedVariant;
+  const players = variantPlayers.value;
+  clearVariantPreview();
+  const request = new AbortController();
+  variantPreviewRequest = request;
+  variantPreviewStatus.textContent = `Loading the starting board for ${players} players…`;
+  try {
+    const view = await api<BoardView>(`/api/variants/${encodeURIComponent(id)}/preview?players=${encodeURIComponent(players)}`, {
+      signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    renderVariantPreview(view, players);
+    variantPreviewView = view;
+    variantPreviewBoard.hidden = false;
+    variantPreviewStatus.textContent = `Starting position for ${players} players.`;
+  } catch (error) {
+    if (request.signal.aborted) return;
+    variantPreviewStatus.textContent = `Couldn't load the starting board. ${errorText(error)}`;
+    variantPreviewStatus.classList.add('error');
+  } finally {
+    if (variantPreviewRequest === request) variantPreviewRequest = null;
+  }
+}
+
 function renderVariant() {
   if (!selectedVariant) return;
   const variant = gallery.get(selectedVariant.id);
   if (!variant) {
+    if (!variantDetails.hidden) clearVariantPreview();
     variantHeading.textContent = 'Variant details';
     variantDetails.hidden = true;
     reloadVariant.hidden = galleryError === null;
-    const text = galleryLoading ? 'Loading variant…' : galleryError ?? 'Variant not found.';
+    const text = galleryLoading ? 'Loading this variant…' : galleryError ?? "We couldn't find that variant.";
     message(variantStatus, text, !galleryLoading);
     return;
   }
@@ -169,12 +217,13 @@ function renderVariant() {
   reloadVariant.hidden = true;
   message(variantStatus, '');
   variantDetails.hidden = false;
+  void loadVariantPreview();
 }
 
 async function loadGallery() {
   const request = ++galleryRequest;
   const status = el('gallery-status');
-  message(status, 'Loading variants…');
+  message(status, 'Loading the library…');
   reloadGallery.hidden = true;
   galleryLoading = true;
   galleryError = null;
@@ -190,18 +239,17 @@ async function loadGallery() {
       row.className = 'variant';
       const title = document.createElement('a');
       title.className = 'text-link';
-      title.href = routeHash('variant', variant.id);
-      title.textContent = variant.title;
-      title.addEventListener('click', event => {
-        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        navigate(variant.id, 'variant');
-      });
+      title.href = routePath('variants', variant.id);
+      title.setAttribute('data-route', '');
+      const playerCount = document.createElement('span');
+      playerCount.className = 'variant-count';
+      playerCount.textContent = `${variant.counts.slice().sort().join(' / ')} players`;
+      title.append(variant.title, playerCount);
       row.append(title);
       rows.append(row);
     }
     variants.replaceChildren(rows);
-    message(status, list.length ? '' : 'No variants yet. Publish a draft to add one.');
+    message(status, list.length ? '' : 'The library is empty. Publish a draft to add a variant.');
     renderVariant();
   } catch (error) {
     if (request !== galleryRequest) return;
@@ -213,6 +261,7 @@ async function loadGallery() {
   }
 }
 reloadGallery.addEventListener('click', () => void loadGallery());
+variantPlayers.addEventListener('change', () => void loadVariantPreview());
 reloadVariant.addEventListener('click', () => {
   variantHeading.focus();
   void loadGallery();
@@ -223,13 +272,13 @@ el('create-variant-room').addEventListener('submit', async event => {
   if (!selection || variantDetails.hidden || creatingRoom) return;
   creatingRoom = true;
   createVariantRoom.disabled = true;
-  message(variantRoomStatus, 'Creating room…');
+  message(variantRoomStatus, 'Setting up the room…');
   try {
     const response = await api<{ id: string; token: string }>('/api/rooms', {
       body: { variantId: selection.id, players: Number(variantPlayers.value) },
     });
     rememberToken(response.id, response.token);
-    if (selectedVariant === selection) navigate(response.id);
+    if (selectedVariant === selection) navigate(routePath('rooms', response.id));
   } catch (error) {
     if (selectedVariant === selection) message(variantRoomStatus, errorText(error), true);
   } finally {
@@ -247,7 +296,7 @@ generationForm.addEventListener('submit', async event => {
   const prompt = String(form.get('prompt') ?? '').trim();
   const counts = form.getAll('counts').map(Number);
   if (!prompt || !counts.length) {
-    message(status, 'Describe the rules and select at least one player count.', true);
+    message(status, 'Add some rules and choose at least one player count.', true);
     return;
   }
   generationFields.disabled = true;
@@ -256,7 +305,7 @@ generationForm.addEventListener('submit', async event => {
     const { id, token } = await api<{ id: string; token: string }>('/api/generations', { body: { title, prompt, counts } });
     rememberDraft(id, token);
     message(status, '');
-    if (!room && !draft) navigate(id, 'draft');
+    if (!home.hidden) navigate(routePath('drafts', id));
   } catch (error) {
     message(status, errorText(error), true);
   } finally {
@@ -274,14 +323,14 @@ function renderDraft(session: DraftSession) {
   const title = el('draft-title');
   const name = info?.title ?? 'Variant draft';
   if (title.textContent !== name) title.textContent = name;
-  message(el('draft-phase'), session.syncError ? 'Draft could not be refreshed'
-    : state?.status === 'running' ? (info ? 'Applying and validating changes…' : 'Generating and validating your draft…')
-      : state?.status === 'failed' ? (info ? 'Changes failed. The last valid version is still available.' : 'Draft generation failed')
+  message(el('draft-phase'), session.syncError ? "Couldn't refresh the draft"
+    : state?.status === 'running' ? (info ? 'Pi is revising the draft and running checks…' : 'Pi is building the draft and running checks…')
+      : state?.status === 'failed' ? (info ? "That revision didn't go through. You can still play the last working version." : "Pi couldn't finish the draft")
         : info?.publishedId ? 'This version is public.'
-          : info ? 'Review the rules and play every seat before you publish.' : 'Opening draft…');
+          : info ? 'Try a few moves and read through the rules before you publish.' : 'Opening your draft…');
   message(el('draft-identity'), info ? `${info.publishedId ? 'Published' : 'Private'} · v${info.revision}` : '');
   message(el('draft-message'), session.syncError || session.actionError ||
-    (state?.status === 'failed' ? state.error || 'The variant could not be validated.' : ''), true);
+    (state?.status === 'failed' ? state.error || "The variant didn't pass validation." : ''), true);
   refreshDraftButton.hidden = !session.syncError || !session.token;
   refreshDraftButton.disabled = session.busy;
   el('draft-layout').hidden = !info;
@@ -291,21 +340,21 @@ function renderDraft(session: DraftSession) {
   publishDraft.hidden = !!info.publishedId;
   publishDraft.disabled = blocked;
   el('published-library').hidden = !info.publishedId;
-  el('publish-note').textContent = info.publishedId ? 'This version is in the public library. Further edits create a new draft version.'
-    : 'Publishing adds this version to the public variant library.';
+  el('publish-note').textContent = info.publishedId ? 'This version is in the public library. New edits go into a separate draft version.'
+    : 'Publish this version to the public library so anyone can start a room with it.';
   testCount.disabled = blocked;
   resetTest.disabled = blocked;
   endingRestartTest.disabled = blocked;
-  resetTest.textContent = session.snapshot ? 'Restart test' : 'Start test';
+  resetTest.textContent = session.snapshot ? 'Restart playtest' : 'Start playtest';
   const snapshot = session.snapshot;
-  message(el('test-phase'), snapshot?.phase === 'playing' ? `Player ${snapshot.turn + 1} to move · You play every seat`
-    : snapshot?.phase === 'finished' ? '' : 'Play every seat on this device.');
+  message(el('test-phase'), snapshot?.phase === 'playing' ? `Player ${snapshot.turn + 1} to move. You play all seats.`
+    : snapshot?.phase === 'finished' ? '' : 'You play all seats on this device.');
   message(el('test-message'), session.testError, true);
   boardStage.hidden = !snapshot?.view;
   el('board-empty').hidden = !!snapshot?.view;
   if (snapshot?.view) paintSelection();
-  else el('board-placeholder').textContent = snapshot?.phase === 'finished' ? 'Final board unavailable.'
-    : session.busy ? 'Preparing the test board…' : 'Start a test to open the board.';
+  else el('board-placeholder').textContent = snapshot?.phase === 'finished' ? 'The final board is unavailable.'
+    : session.busy ? 'Setting up the playtest board…' : 'Start a playtest to see the board.';
 }
 
 function clearDraftTest(session: DraftSession) {
@@ -319,7 +368,7 @@ function clearDraftTest(session: DraftSession) {
 async function readDraft(session: DraftSession) {
   const { token, controller } = session;
   if (!token) {
-    session.syncError = 'This draft can only be opened in a browser with its private access token.';
+    session.syncError = "This browser doesn't have access to the private draft. Try opening it where you started it.";
     return;
   }
   try {
@@ -394,11 +443,11 @@ async function draftAction(session: DraftSession, channel: 'actionError' | 'test
     session[channel] = errorText(error);
     if (channel === 'testError' && (conflict || ambiguous)) {
       clearDraftTest(session);
-      session.testError = `${session.testError} Start a new test to continue.`;
+      session.testError = `${session.testError} Start a new playtest to continue.`;
     }
     if (conflict || (ambiguous && channel === 'actionError')) await readDraft(session);
     if (draft === session && conflict && channel === 'actionError' && !session.syncError) {
-      session.actionError = `${session.actionError} Review the refreshed draft and try again.`;
+      session.actionError = `${session.actionError} Check the updated draft and try again.`;
     }
   } finally {
     if (draft === session) settleDraft(session);
@@ -430,7 +479,6 @@ async function submitDraftTest(session: DraftSession, players: number, move?: Mo
 }
 
 refreshDraftButton.addEventListener('click', () => { if (draft) void refreshDraft(draft); });
-resumeDraft.addEventListener('click', () => { if (recentDraft) navigate(recentDraft, 'draft'); });
 const restartTest = () => { if (draft) startDraftTest(draft); };
 resetTest.addEventListener('click', restartTest);
 endingRestartTest.addEventListener('click', () => {
@@ -453,7 +501,7 @@ editDraftForm.addEventListener('submit', event => {
   const prompt = editDraftPrompt.value.trim();
   if (!session || !info) return;
   if (!prompt) {
-    session.actionError = 'Describe what should change.';
+    session.actionError = 'Tell Pi what you want to change.';
     renderDraft(session);
     editDraftPrompt.focus();
     return;
@@ -523,7 +571,7 @@ async function refreshRoom(session: RoomSession): Promise<boolean> {
       showRoomMessage(session);
       if (!session.snapshot) {
         message(el('room-phase'), missing ? 'Room not found' : 'Waiting to reconnect…');
-        el('board-placeholder').textContent = 'Room unavailable';
+        el('board-placeholder').textContent = 'The board is unavailable.';
       }
     }
     return !missing;
@@ -588,10 +636,10 @@ function sendMove(move: Move) {
 }
 
 function applyRoute(focus = false) {
-  const hash = new URLSearchParams(location.hash.slice(1));
-  const id = hash.get('room');
-  const draftId = id === null ? hash.get('draft') : null;
-  const variantId = id === null && draftId === null ? hash.get('variant') : null;
+  const route = currentRoute();
+  const id = route?.kind === 'rooms' ? route.id : null;
+  const draftId = route?.kind === 'drafts' ? route.id : null;
+  const variantId = route?.kind === 'variants' ? route.id : null;
   const previousVariant = selectedVariant?.id ?? null;
   if ((room?.id ?? null) === id && (draft?.id ?? null) === draftId && previousVariant === variantId) return;
   if (room) {
@@ -613,6 +661,7 @@ function applyRoute(focus = false) {
   roomPanel.hidden = id === null;
   draftPanel.hidden = draftId === null;
   variantPanel.hidden = variantId === null;
+  clearVariantPreview();
   variantDetails.hidden = true;
   message(variantRoomStatus, '');
   if (selectedVariant) {
@@ -646,8 +695,8 @@ function applyRoute(focus = false) {
       if (previousVariant === null) {
         el('home-title').focus();
       } else {
-        const href = routeHash('variant', previousVariant);
-        const title = Array.from(variants.querySelectorAll('a')).find(link => link.hash === href);
+        const path = routePath('variants', previousVariant);
+        const title = Array.from(variants.querySelectorAll('a')).find(link => link.pathname === path);
         (title ?? el('library-title')).focus();
       }
     }
@@ -662,14 +711,12 @@ function applyRoute(focus = false) {
   el('room-title').textContent = 'Game room';
   el('room-phase').textContent = 'Connecting to the room…';
   el('room-identity').hidden = true;
-  el('board-placeholder').textContent = 'Opening room…';
+  el('board-placeholder').textContent = 'Opening the room…';
   el('board-empty').hidden = false;
   boardStage.hidden = true;
   el('room-details').hidden = true;
   el('room-link-field').hidden = true;
-  const link = new URL('/', location.origin);
-  link.hash = new URLSearchParams({ room: id }).toString();
-  el<HTMLInputElement>('room-link').value = link.href;
+  el<HTMLInputElement>('room-link').value = new URL(routePath('rooms', id), location.origin).href;
   joinButton.disabled = false;
   message(el('room-message'), '');
   message(el('share-status'), '');
@@ -677,21 +724,27 @@ function applyRoute(focus = false) {
   void pollRoom(session);
 }
 
-type RouteKind = 'room' | 'draft' | 'variant';
+type RouteKind = 'rooms' | 'drafts' | 'variants';
 
-function routeHash(kind: RouteKind, id: string) {
-  return `#${new URLSearchParams({ [kind]: id })}`;
+function routePath(kind: RouteKind, id: string) {
+  return `/${kind}/${encodeURIComponent(id)}`;
 }
 
-function navigate(id: string | null, kind: RouteKind = 'room') {
-  const url = new URL(location.href);
-  url.hash = id === null ? '' : routeHash(kind, id);
-  history.pushState(null, '', url);
-  applyRoute(true);
+function currentRoute(): { kind: RouteKind; id: string } | null {
+  let path: string;
+  try { path = decodeURIComponent(location.pathname); } catch { return null; }
+  const match = /^\/(variants|rooms|drafts)\/([A-Za-z0-9_-]+)\/?$/.exec(path);
+  return match ? { kind: match[1] as RouteKind, id: match[2] } : null;
 }
 
-window.addEventListener('popstate', () => applyRoute(true));
-window.addEventListener('hashchange', () => applyRoute(true));
+function navigate(path: string, focusTarget?: HTMLElement) {
+  if (location.pathname === path) return;
+  history.pushState(null, '', path);
+  applyRoute(!focusTarget);
+  focusTarget?.focus();
+}
+
+window.addEventListener('popstate', () => applyRoute(!location.hash));
 window.addEventListener('storage', event => {
   if (event.key === recentDraftKey) {
     recentDraft = event.newValue;
@@ -704,17 +757,13 @@ window.addEventListener('storage', event => {
   paintSelection();
   void refreshRoom(session);
 });
-for (const link of document.querySelectorAll<HTMLAnchorElement>('.brand, .room-nav a, #published-library, #ending-library')) {
-  link.addEventListener('click', event => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || (!room && !draft && !selectedVariant)) return;
-    event.preventDefault();
-    navigate(null);
-    if (link.id === 'published-library' || link.id === 'ending-library') el('library-title').focus();
-  });
-}
-document.querySelector('.skip-link')?.addEventListener('click', event => {
+document.addEventListener('click', event => {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[data-route]') : null;
+  if (!link?.hasAttribute('href')) return;
   event.preventDefault();
-  el('content').focus();
+  const focusTarget = link.id === 'published-library' || link.id === 'ending-library' ? el('library-title') : undefined;
+  navigate(link.pathname, focusTarget);
 });
 async function copyRoomLink(status: HTMLElement) {
   const session = room;
@@ -729,7 +778,7 @@ async function copyRoomLink(status: HTMLElement) {
     el('room-link-field').hidden = false;
     input.focus();
     input.select();
-    message(el('share-status'), 'Copy the selected link to share this room.');
+    message(el('share-status'), 'Copy the selected room link to share it.');
   }
 }
 shareButton.addEventListener('click', () => void copyRoomLink(el('share-status')));
@@ -745,7 +794,7 @@ function renderRoom(session: RoomSession) {
     ? `Waiting for ${remaining} more ${remaining === 1 ? 'player' : 'players'}`
     : phase === 'finished' ? ''
       : seat === turn ? 'Your turn' : `Player ${turn + 1} to move`);
-  message(el('room-identity'), seat === null ? 'Spectating' : `You are Player ${seat + 1}`);
+  message(el('room-identity'), seat === null ? 'Watching' : `You're Player ${seat + 1}`);
   el('room-details').hidden = false;
   renderRules(el('room-rules'), snapshot.rules);
   const rows = occupied.map((filled, index) => {
@@ -760,7 +809,7 @@ function renderRoom(session: RoomSession) {
     note.className = 'seat-note';
     const labels = filled ? [] : ['Open seat'];
     if (index === seat) labels.push('You');
-    if (phase === 'playing' && turn === index) labels.push('Turn');
+    if (phase === 'playing' && turn === index) labels.push('To move');
     note.textContent = labels.join(' · ') || 'Joined';
     row.append(player, note);
     return row;
@@ -776,8 +825,8 @@ function renderRoom(session: RoomSession) {
   if (view) {
     renderBoard(view, phase === 'finished');
     if (lostBoardFocus) squares[keyboardCell].focus();
-  } else el('board-placeholder').textContent = phase === 'finished' ? 'Final board unavailable.'
-    : 'The board opens when all seats are filled.';
+  } else el('board-placeholder').textContent = phase === 'finished' ? 'The final board is unavailable.'
+    : 'The game starts when all seats are filled.';
 }
 
 const art = new Map<string, string>();
@@ -813,6 +862,47 @@ function pieceNode(piece: BoardView['pieces'][number]) {
   return node;
 }
 
+function fillSquare(square: HTMLElement, view: BoardView, cell: Cell, piece: BoardView['pieces'][number] | undefined, blocked: boolean) {
+  const x = cell % view.width;
+  const y = Math.floor(cell / view.width);
+  const name = coord(view, cell);
+  square.className = 'square';
+  square.dataset.cell = String(cell);
+  square.classList.toggle('dark', (x + y) % 2 === 1);
+  square.classList.toggle('blocked', blocked);
+  if (piece) square.append(pieceNode(piece));
+  if (x === 0) square.append(coordinateMark('rank', String(view.height - y)));
+  if (y === view.height - 1) square.append(coordinateMark('file', name[0]));
+  const label = piece ? `Player ${piece.seat + 1} ${piece.label}` : blocked ? 'blocked' : 'empty';
+  return `${name}, ${label}`;
+}
+
+function renderVariantPreview(view: BoardView, players: string) {
+  const pieces = new Map(view.pieces.map(piece => [piece.cell, piece]));
+  const blocked = new Set(view.blocked);
+  variantPreviewBoard.style.setProperty('--columns', String(view.width));
+  variantPreviewBoard.style.setProperty('--rows', String(view.height));
+  variantPreviewBoard.setAttribute('aria-label', `Starting board for ${players} players, ${view.width} columns by ${view.height} rows`);
+  const rows = document.createDocumentFragment();
+  for (let y = 0; y < view.height; y++) {
+    const row = document.createElement('div');
+    row.className = 'board-grid';
+    row.setAttribute('role', 'row');
+    for (let x = 0; x < view.width; x++) {
+      const cell = y * view.width + x;
+      const square = document.createElement('div');
+      square.setAttribute('role', 'cell');
+      const label = document.createElement('span');
+      label.className = 'square-label';
+      label.textContent = fillSquare(square, view, cell, pieces.get(cell), blocked.has(cell));
+      square.append(label);
+      row.append(square);
+    }
+    rows.append(row);
+  }
+  variantPreviewBoard.replaceChildren(rows);
+}
+
 function renderBoard(view: BoardView, finished: boolean) {
   const focused = document.activeElement instanceof HTMLElement && board.contains(document.activeElement);
   const pieces = new Map(view.pieces.map(piece => [piece.cell, piece]));
@@ -828,21 +918,9 @@ function renderBoard(view: BoardView, finished: boolean) {
   for (let cell = 0; cell < view.width * view.height; cell++) {
     const square = document.createElement('button');
     square.type = 'button';
-    square.className = 'square';
-    square.dataset.cell = String(cell);
     square.tabIndex = cell === keyboardCell ? 0 : -1;
     if (finished) square.setAttribute('aria-disabled', 'true');
-    const x = cell % view.width;
-    const y = Math.floor(cell / view.width);
-    square.classList.toggle('dark', (x + y) % 2 === 1);
-    square.classList.toggle('blocked', blocked.has(cell));
-    const piece = pieces.get(cell);
-    const name = coord(view, cell);
-    const label = piece ? `Player ${piece.seat + 1} ${piece.label}` : blocked.has(cell) ? 'blocked' : 'empty';
-    square.dataset.label = `${name}, ${label}`;
-    if (piece) square.append(pieceNode(piece));
-    if (x === 0) square.append(coordinateMark('rank', String(view.height - y)));
-    if (y === view.height - 1) square.append(coordinateMark('file', name[0]));
+    square.dataset.label = fillSquare(square, view, cell, pieces.get(cell), blocked.has(cell));
     cells.append(square);
     squares.push(square);
   }
@@ -914,10 +992,10 @@ function paintSelection() {
   }
   finalLabel.hidden = true;
   const instruction = boardBusy() ? (draft ? 'Playtest paused…' : 'Updating the room…')
-    : offered.length ? 'Choose how to complete the move.'
-      : destination !== null ? 'Choose a target to complete the move.'
-        : source !== null ? 'Choose a highlighted destination.'
-          : moves.length ? 'Select or drag a piece to move.'
+    : offered.length ? 'Choose a move from the options.'
+      : destination !== null ? 'Choose a highlighted target to finish the move.'
+        : source !== null ? 'Pick a highlighted square.'
+          : moves.length ? 'Select a piece or drag it to a square.'
             : snapshot.phase === 'playing' && snapshot.seat === snapshot.turn ? 'No legal moves.' : '';
   message(instructionLabel, [instruction, snapshot.view.status].filter(Boolean).join(' '));
 }
@@ -1121,6 +1199,13 @@ async function loadArt() {
     if (view) {
       for (const piece of view.pieces) {
         if (art.has(piece.art)) squares[piece.cell]?.querySelector('.piece')?.replaceWith(pieceNode(piece));
+      }
+    }
+    if (variantPreviewView) {
+      for (const piece of variantPreviewView.pieces) {
+        if (art.has(piece.art)) {
+          variantPreviewBoard.querySelector(`[data-cell="${piece.cell}"] .piece`)?.replaceWith(pieceNode(piece));
+        }
       }
     }
   } catch { /* The board remains playable with text pieces. */ }

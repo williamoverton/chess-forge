@@ -16,8 +16,8 @@ card.addEventListener('animationend', event => {
 });
 
 export function showEnding(kind: 'room' | 'test', result: string | null, celebrate = false) {
-  const heading = kind === 'room' ? 'Game complete' : 'Playtest complete';
-  const text = result ?? 'No result was provided.';
+  const heading = kind === 'room' ? 'Game over' : 'Playtest finished';
+  const text = result ?? 'No result available.';
   title.textContent = heading;
   outcome.textContent = text;
   roomActions.hidden = kind !== 'room';

@@ -52,7 +52,8 @@ h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.25; }
 .variants, .seats { list-style: none; margin: 0; padding: 0; }
 .variants:not(:empty) { margin-block-start: 8px; }
 .variant { border-top: 1px solid var(--line); }
-.variant a { display: flex; align-items: center; min-height: 44px; padding-block: 8px; overflow-wrap: anywhere; }
+.variant a { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 44px; padding-block: 8px; overflow-wrap: anywhere; }
+.variant-count { flex: none; color: var(--muted); font-size: .875rem; }
 .rules { overflow-wrap: anywhere; }
 .rules :is(p, ol, ul, pre, h3, h4, h5, h6) { margin: 0; }
 .rules > :not(:first-child) { margin-block-start: 10px; }
@@ -65,7 +66,7 @@ h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.25; }
 .rules :not(pre) > code { padding-inline: .2em; }
 .rules + .rules-download { margin-block-start: 12px; }
 .variant-details { max-width: 720px; }
-.variant-details > h2 { border-top: 1px solid var(--line); margin-block-start: 20px; padding-block-start: 20px; }
+.variant-details > h2, .variant-preview { border-top: 1px solid var(--line); margin-block-start: 20px; padding-block-start: 20px; }
 .variant-details > .rules { margin-block-start: 8px; }
 .variant-details > .rules-download { display: inline-block; }
 .variant-controls { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; }
@@ -158,7 +159,7 @@ textarea { resize: vertical; min-height: 120px; }
   width: min(100%, calc(720px * var(--columns) / var(--rows)));
   overflow: auto; border: 2px solid var(--ink); border-radius: var(--radius); background: var(--ink);
 }
-#board {
+.board-grid {
   display: grid; width: 100%; min-width: calc(var(--columns) * 32px);
   grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); user-select: none;
 }
@@ -168,6 +169,7 @@ textarea { resize: vertical; min-height: 120px; }
 }
 .square.dark { background: var(--tile-dark); }
 .square.blocked { background: repeating-linear-gradient(135deg, #586257 0 4px, #636e63 4px 8px); color: white; }
+.square-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .square:focus-visible { outline-offset: -3px; outline: 2px solid #142b20; z-index: 1; }
 .square.source { cursor: grab; touch-action: none; }
 .square.source:not(.selected):not(.destination)::before {

@@ -14,7 +14,7 @@
     <header class="topbar">
       <div class="wrap topbar-inner">
         <a class="skip-link" href="#content">Skip to content</a>
-        <a class="brand" href="/">
+        <a class="brand" href="/" data-route>
           <span class="brand-mark" aria-hidden="true">♞</span>
           Variant Forge
         </a>
@@ -25,19 +25,19 @@
       <section id="home" aria-labelledby="home-title">
         <div class="page-heading">
           <h1 id="home-title" tabindex="-1">Custom chess</h1>
-          <p>Start a room from the library, or write your own rules.</p>
+          <p>Pick a variant from the library and send your friends the room link. Got your own rules? Start a draft.</p>
         </div>
         <div class="home-layout">
           <section class="panel library" aria-labelledby="library-title">
             <h2 id="library-title" tabindex="-1">Variant library</h2>
-            <p id="gallery-status" class="message" role="status">Loading variants…</p>
-            <button type="button" class="btn" id="reload-gallery" hidden>Reload library</button>
+            <p id="gallery-status" class="message" role="status">Loading the library…</p>
+            <button type="button" class="btn" id="reload-gallery" hidden>Retry loading library</button>
             <ul id="variants" class="variants" role="list"></ul>
           </section>
           <section class="panel workshop" aria-labelledby="workshop-title">
-            <h2 id="workshop-title">New variant</h2>
-            <p class="panel-intro">Describe the board, pieces, and how to win. Test your draft privately before you publish it.</p>
-            <button type="button" class="btn" id="resume-draft" hidden>Open last draft</button>
+            <h2 id="workshop-title">Make a chess variant</h2>
+            <p class="panel-intro">Tell the AI what you want to play. Try a cross-shaped board for three players, where everyone starts with a king and two knights and the last king on the board wins. You can playtest the draft in private.</p>
+            <a class="btn" id="resume-draft" data-route hidden>Open your last draft</a>
             <form id="generation-form" method="post" action="/api/generations">
               <fieldset id="generation-fields" class="form-fields" aria-label="Variant details">
                 <label class="field">Title <span class="field-note">Optional</span>
@@ -47,14 +47,14 @@
                   <textarea id="variant-rules" name="prompt" rows="6" maxlength="8000" required></textarea>
                 </label>
                 <fieldset class="count-options">
-                  <legend>Supported player counts</legend>
+                  <legend>How many players can play?</legend>
                   <div class="count-row">
                     <label><input type="checkbox" name="counts" value="2" checked> 2</label>
                     <label><input type="checkbox" name="counts" value="3"> 3</label>
                     <label><input type="checkbox" name="counts" value="4"> 4</label>
                   </div>
                 </fieldset>
-                <button class="btn primary" type="submit">Generate draft</button>
+                <button class="btn primary" type="submit">Make a draft</button>
               </fieldset>
             </form>
             <p id="generation-status" class="message" role="status" hidden></p>
@@ -63,13 +63,13 @@
       </section>
       <section id="variant" aria-labelledby="variant-heading" hidden>
         <nav class="room-nav" aria-label="Variant navigation">
-          <a class="text-link" href="/">‹ Variant library</a>
+          <a class="text-link" href="/" data-route>‹ Variant library</a>
         </nav>
         <div class="page-heading">
           <h1 id="variant-heading" tabindex="-1">Variant details</h1>
         </div>
         <p id="variant-status" class="message" role="status" hidden></p>
-        <button type="button" class="btn" id="reload-variant" hidden>Reload variant</button>
+        <button type="button" class="btn" id="reload-variant" hidden>Retry loading variant</button>
         <div id="variant-details" class="panel variant-details" hidden>
           <form id="create-variant-room" class="variant-controls">
             <label class="field">Players
@@ -78,6 +78,11 @@
             <button type="submit" class="btn primary" id="create-variant-room-button">Create room</button>
           </form>
           <p id="variant-room-status" class="message" role="status" hidden></p>
+          <section class="variant-preview" aria-labelledby="variant-preview-title">
+            <h2 id="variant-preview-title">Starting board</h2>
+            <p id="variant-preview-status" class="message" role="status"></p>
+            <div id="variant-preview-board" class="board-window" role="table" hidden></div>
+          </section>
           <h2>Rules</h2>
           <div id="variant-rulebook" class="rules"></div>
           <a id="download-variant-rules" class="text-link rules-download" download="RULES.md">Download RULES.md</a>
@@ -85,7 +90,7 @@
       </section>
       <section id="draft" aria-labelledby="draft-title" hidden>
         <div class="room-nav draft-nav">
-          <a class="text-link" href="/">‹ Variant library</a>
+          <a class="text-link" href="/" data-route>‹ Variant library</a>
         </div>
         <div class="page-heading room-heading">
           <div>
@@ -98,12 +103,12 @@
         <button type="button" class="btn" id="refresh-draft" hidden>Refresh draft</button>
         <section id="draft-activity" class="draft-activity panel" aria-labelledby="activity-title" hidden>
           <div class="activity-heading">
-            <h2 id="activity-title">Agent transcript</h2>
+            <h2 id="activity-title">Pi's activity</h2>
             <span id="activity-status" role="status"></span>
           </div>
-          <p class="panel-intro">Shows the agent’s public messages and tool calls, not its private reasoning.</p>
+          <p class="panel-intro">Follow along as Pi picks pieces, writes the rules, and tries moves on the board.</p>
           <div class="activity-console" id="activity-console" role="region" aria-labelledby="activity-title" tabindex="0">
-            <p id="activity-empty">No public messages or tool calls yet.</p>
+            <p id="activity-empty">Waiting for the first update from Pi…</p>
             <ol id="activity-log" role="log" aria-labelledby="activity-title" aria-relevant="additions text"></ol>
           </div>
         </section>
@@ -112,13 +117,13 @@
             <div class="test-toolbar">
               <div>
                 <h2 id="test-title" tabindex="-1">Private playtest</h2>
-                <p id="test-phase" class="panel-intro" role="status">Play every seat on this device.</p>
+                <p id="test-phase" class="panel-intro" role="status">You play all seats on this device.</p>
               </div>
               <div class="variant-controls">
                 <label class="field">Players
                   <select id="test-count"></select>
                 </label>
-                <button type="button" class="btn" id="reset-test">Restart test</button>
+                <button type="button" class="btn" id="reset-test">Start playtest</button>
               </div>
             </div>
             <p id="test-message" class="message" role="status" hidden></p>
@@ -133,22 +138,22 @@
               <fieldset id="edit-draft-fields" class="form-fields">
                 <legend>Revise the draft</legend>
                 <label class="field">What should change?
-                  <textarea id="edit-draft-prompt" rows="4" maxlength="8000" required></textarea>
+                  <textarea id="edit-draft-prompt" rows="4" maxlength="8000" required placeholder="Give each player one more knight."></textarea>
                 </label>
-                <button class="btn" type="submit">Request changes</button>
+                <button class="btn" type="submit">Ask Pi to revise</button>
               </fieldset>
             </form>
             <div class="draft-publish">
-              <p id="publish-note" class="panel-intro">Publishing adds this version to the public variant library.</p>
+              <p id="publish-note" class="panel-intro">Publish this version to the public library so anyone can start a room with it.</p>
               <button type="button" class="btn primary" id="publish-draft">Publish variant</button>
-              <a id="published-library" class="text-link" href="/" hidden>View public library</a>
+              <a id="published-library" class="text-link" href="/" data-route hidden>Go to the library</a>
             </div>
           </aside>
         </div>
       </section>
       <section id="room" aria-labelledby="room-title" hidden>
         <div class="room-nav">
-          <a class="text-link" href="/">‹ Variant library</a>
+          <a class="text-link" href="/" data-route>‹ Variant library</a>
           <button type="button" class="btn" id="share-room">Copy room link</button>
         </div>
         <label id="room-link-field" class="field share-field" hidden>Room link
@@ -183,16 +188,16 @@
               </div>
               <div id="ending-room-actions" class="ending-actions" hidden>
                 <button type="button" class="btn" id="copy-finished-room">Copy room link</button>
-                <a id="ending-library" class="text-link" href="/">Browse variants</a>
+                <a id="ending-library" class="text-link" href="/" data-route>Back to the library</a>
                 <p id="ending-share-status" class="ending-share-status" role="status"></p>
               </div>
               <div id="ending-test-actions" class="ending-actions" hidden>
-                <button type="button" class="btn" id="ending-restart-test">Restart test</button>
+                <button type="button" class="btn" id="ending-restart-test">Restart playtest</button>
               </div>
             </section>
             <div class="board-empty" id="board-empty">
               <span class="board-emblem" aria-hidden="true">♞</span>
-              <p id="board-placeholder">Opening room…</p>
+              <p id="board-placeholder">Opening the room…</p>
             </div>
             <div id="board-stage" hidden>
               <div class="board-toolbar">
@@ -201,7 +206,7 @@
                 <button class="btn compact" type="button" id="cancel-move" hidden>Cancel move</button>
               </div>
               <div class="board-window">
-                <div id="board" role="group" aria-label="Game board" aria-description="Use the arrow keys to navigate, Enter to select a square, and Escape to cancel a move."></div>
+                <div id="board" class="board-grid" role="group" aria-label="Game board" aria-description="Use the arrow keys to navigate, Enter to select a square, and Escape to cancel a move."></div>
               </div>
               <div id="move-choices" role="group" aria-label="Move choices" hidden></div>
             </div>

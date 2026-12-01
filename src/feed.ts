@@ -1,5 +1,7 @@
+type ProseEvent = { kind: 'text' | 'reasoning'; turn: number; text: string };
+
 export type PublicRunEvent =
-  | { kind: 'text'; turn: number; text: string }
+  | ProseEvent
   | { kind: 'tool'; phase: 'start' | 'finish'; callId: string; name: string; summary?: string; success?: boolean };
 
 export type FeedEvent = PublicRunEvent & { seq: number };
@@ -19,7 +21,7 @@ function frame(type: 'activity' | 'reset' | 'end', data: unknown, seq?: number) 
 
 export class RunFeed {
   private readonly listeners = new Set<() => void>();
-  private pending: Extract<PublicRunEvent, { kind: 'text' }> | undefined;
+  private pending: ProseEvent | undefined;
   private timer: NodeJS.Timeout | undefined;
   private readonly runId: string | null;
   private seq: number;
@@ -51,13 +53,13 @@ export class RunFeed {
 
   add(event: PublicRunEvent) {
     if (this.ended) return;
-    if (event.kind !== 'text') {
+    if (event.kind === 'tool') {
       this.flush();
       this.append(event);
       return;
     }
     if (!event.text) return;
-    if (this.pending?.turn !== event.turn) this.flush();
+    if (this.pending && (this.pending.turn !== event.turn || this.pending.kind !== event.kind)) this.flush();
     for (let start = 0; start < event.text.length;) {
       const remaining = TEXT_CHUNK - (this.pending?.text.length ?? 0);
       let end = Math.min(start + remaining, event.text.length);
@@ -65,7 +67,7 @@ export class RunFeed {
       if (end > start) {
         const text = event.text.slice(start, end);
         if (this.pending) this.pending.text += text;
-        else this.pending = { kind: 'text', turn: event.turn, text };
+        else this.pending = { kind: event.kind, turn: event.turn, text };
       }
       if (end < event.text.length || this.pending?.text.length === TEXT_CHUNK) this.flush();
       start = end;

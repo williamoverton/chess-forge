@@ -28,13 +28,15 @@ Run as an unprivileged user with write access to `DATA_DIR` (default `./data`). 
 
 Generate a private draft from a prompt and one or more player counts. Preview its rules and board, play all seats yourself, or tell Pi what to change. Revisions and playtests stay out of the gallery. If an edit fails, the last validated draft is kept. Only **Publish** makes a variant available for public rooms. Keep the creator browser's site storage: without its private draft credential there is no account recovery. Losing a playtest position does not lose the saved draft.
 
-During generation and revisions, the creator can watch Pi's player-facing messages and tool calls live. The transcript shows which tools Pi used, not their raw arguments or results. The full model transcript, hidden reasoning, and game source are not served to browsers.
+During generation and revisions, the creator can watch Pi's messages, reasoning text returned by the model provider, and tool calls. The provider may omit reasoning. The live feed requires the draft's private credential; it does not expose the raw durable transcript, tool arguments, or results.
 
 Each draft pairs `game.js` with an agent-written `RULES.md` covering setup, movement, and how the game ends. Pi revises the rulebook alongside the code. Publishing snapshots both together, so editing a draft does not change the rules shown in an existing public room. Published rulebooks are downloadable at `/api/variants/<variant-id>/RULES.md`.
 
 Pi Durable stores private conversation transcripts, tool results, and workspace checkpoints in `DATA_DIR/pi-sessions/` (SQLite). An edit forks from the last successful revision; a failed attempt is retained for diagnosis but does not become the next edit's starting point. Treat the whole data directory, including backups, as private. Server logs use the generation ID to correlate provider, tool, validation, and storage events without printing the transcript or API key.
 
 Open a room from the gallery and share its URL on Discord. The link allows watching or claiming an open seat. Control of a claimed seat stays with that browser's private credential; clearing site storage loses the seat. The game begins when all seats fill. Drag or tap to move; if the rules require a second target, pick it to commit the whole move. There are no accounts, AI players, or chat.
+
+Link to a game at `/variants/<id>` or invite friends directly to `/rooms/<id>`. A `/drafts/<id>` bookmark still requires the creator's browser credential. Reverse proxies should forward these page paths as well as `/api/` and the static assets to the Node server.
 
 ## Generation and trust
 

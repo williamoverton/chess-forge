@@ -1,5 +1,5 @@
 type Activity =
-  | { seq: number; kind: 'text'; turn: number; text: string }
+  | { seq: number; kind: 'text' | 'reasoning'; turn: number; text: string }
   | { seq: number; kind: 'tool'; phase: 'start' | 'finish'; callId: string; name: string; summary?: string; success?: boolean };
 
 interface Frame {
@@ -66,8 +66,8 @@ function frameSequence(id: string) {
 
 function activity(data: Record<string, unknown>, seq: number): Activity | undefined {
   if (data.seq !== seq) return;
-  if (data.kind === 'text' && typeof data.turn === 'number' && typeof data.text === 'string') {
-    return { seq, kind: 'text', turn: data.turn, text: data.text };
+  if ((data.kind === 'text' || data.kind === 'reasoning') && typeof data.turn === 'number' && typeof data.text === 'string') {
+    return { seq, kind: data.kind, turn: data.turn, text: data.text };
   }
   if (data.kind === 'tool' && (data.phase === 'start' || data.phase === 'finish') &&
       typeof data.callId === 'string' && typeof data.name === 'string') {
@@ -78,7 +78,7 @@ function activity(data: Record<string, unknown>, seq: number): Activity | undefi
 }
 
 function transcript({ log, empty, console: viewport }: { log: HTMLOListElement; empty: HTMLElement; console: HTMLElement }) {
-  let message: { turn: number; text: Text } | undefined;
+  let message: { kind: 'text' | 'reasoning'; turn: number; text: Text } | undefined;
   const calls = new Map<string, HTMLElement>();
   return {
     clear() {
@@ -89,19 +89,19 @@ function transcript({ log, empty, console: viewport }: { log: HTMLOListElement; 
     },
     append(entry: Activity) {
       const follow = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 16;
-      if (entry.kind === 'text') {
-        if (!message || message.turn !== entry.turn) {
+      if (entry.kind !== 'tool') {
+        if (!message || message.kind !== entry.kind || message.turn !== entry.turn) {
           const row = document.createElement('li');
           const label = document.createElement('span');
           label.className = 'activity-label';
-          label.textContent = 'Agent';
+          label.textContent = entry.kind === 'reasoning' ? 'Agent reasoning' : 'Agent';
           const body = document.createElement('div');
           body.className = 'activity-text';
           const text = document.createTextNode('');
           body.append(text);
           row.append(label, body);
           log.append(row);
-          message = { turn: entry.turn, text };
+          message = { kind: entry.kind, turn: entry.turn, text };
         }
         message.text.appendData(entry.text);
       } else {

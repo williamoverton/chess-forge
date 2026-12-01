@@ -10,6 +10,7 @@ import { art } from './art.ts';
 import { roomRequest } from './rooms.ts';
 import { gallery, generationEvents, generationStatus, problem, startGeneration, editGeneration, publishGeneration, publishedRulebook } from './generations.ts';
 import { playtest } from './playtest.ts';
+import { publishedPreview } from './preview.ts';
 
 type AppEnv = { Bindings: HttpBindings | Http2Bindings };
 
@@ -103,6 +104,8 @@ app.get('/api/art', c => {
   return c.body(catalog, 200, jsonHeaders);
 });
 app.get('/api/variants', c => c.json(gallery(), 200, jsonHeaders));
+app.get('/api/variants/:id/preview', async c =>
+  c.json(await publishedPreview(c.req.param('id'), c.req.queries('players')), 200, jsonHeaders));
 app.get('/api/variants/:id/RULES.md', c => c.body(publishedRulebook(c.req.param('id')), 200, {
   'Content-Type': 'text/markdown; charset=utf-8',
   'Content-Disposition': 'attachment; filename="RULES.md"',
@@ -136,7 +139,7 @@ app.get('*', async c => {
   if (c.req.path.startsWith('/api/')) return c.notFound();
   let path: string;
   try { path = decodeURIComponent(c.req.path); } catch { throw problem(400, 'Invalid path.'); }
-  if (path === '/') path = '/index.html';
+  if (path === '/' || /^\/(?:variants|rooms|drafts)\/[A-Za-z0-9_-]+\/?$/.test(path)) path = '/index.html';
   if (path.includes('\0') || /\/\./.test(path) ||
       (!Object.hasOwn(publicFiles, path) && !artFiles.test(path))) return c.notFound();
 
