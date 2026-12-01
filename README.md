@@ -28,6 +28,8 @@ Run as an unprivileged user with write access to `DATA_DIR` (default `./data`). 
 
 Generate a private draft from a prompt and one or more player counts. Preview its rules and board, play all seats yourself, or tell Pi what to change. Revisions and playtests stay out of the gallery. If an edit fails, the last validated draft is kept. Only **Publish** makes a variant available for public rooms. Keep the creator browser's site storage: without its private draft credential there is no account recovery. Losing a playtest position does not lose the saved draft.
 
+To change a published game, open it in the gallery, choose **Revise**, and give your version a new name. This opens a private draft with the original board, rules, and player counts. You can playtest it immediately or prompt the AI for changes. Publishing adds a separate variant; the original game and its rooms stay unchanged.
+
 During generation and revisions, the creator can watch Pi's messages, reasoning text returned by the model provider, and tool calls. The provider may omit reasoning. The live feed requires the draft's private credential; it does not expose the raw durable transcript, tool arguments, or results.
 
 Each draft pairs `game.js` with an agent-written `RULES.md` covering setup, movement, and how the game ends. Pi revises the rulebook alongside the code. Publishing snapshots both together, so editing a draft does not change the rules shown in an existing public room. Published rulebooks are downloadable at `/api/variants/<variant-id>/RULES.md`.

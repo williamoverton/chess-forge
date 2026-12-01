@@ -17,6 +17,7 @@ try {
     token_hash: 'TEXT',
     revision: 'INTEGER NOT NULL DEFAULT 0',
     title: 'TEXT',
+    title_locked: 'INTEGER NOT NULL DEFAULT 0',
     rules: 'TEXT',
     counts: 'TEXT',
     source: 'TEXT',

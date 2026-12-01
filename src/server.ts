@@ -8,7 +8,7 @@ import { extname, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { art } from './art.ts';
 import { roomRequest } from './rooms.ts';
-import { gallery, generationEvents, generationStatus, problem, startGeneration, editGeneration, publishGeneration, publishedRulebook } from './generations.ts';
+import { gallery, generationEvents, generationStatus, problem, startGeneration, forkVariant, editGeneration, publishGeneration, publishedRulebook } from './generations.ts';
 import { playtest } from './playtest.ts';
 import { publishedPreview } from './preview.ts';
 
@@ -110,6 +110,8 @@ app.get('/api/variants/:id/RULES.md', c => c.body(publishedRulebook(c.req.param(
   'Content-Type': 'text/markdown; charset=utf-8',
   'Content-Disposition': 'attachment; filename="RULES.md"',
 }));
+app.post('/api/variants/:id/fork', ...jsonRequest, async c =>
+  c.json(forkVariant(c.req.param('id'), await jsonBody(c)), 201, jsonHeaders));
 app.post('/api/generations', ...jsonRequest, async c => c.json(startGeneration(await jsonBody(c)), 202, jsonHeaders));
 app.get('/api/generations/:id', c => c.json(generationStatus(c.req.param('id'), bearerToken(c)), 200, jsonHeaders));
 app.get('/api/generations/:id/events', c => {

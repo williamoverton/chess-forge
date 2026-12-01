@@ -35,11 +35,16 @@ const start = db.prepare(`
   INSERT INTO generations(id, status, token_hash, attempt_id)
   SELECT ?, 'running', ?, ? WHERE ${hasCapacity}
 `);
+const readVariantTitle = db.prepare('SELECT title FROM variants WHERE id=?');
+const fork = db.prepare(`
+  INSERT INTO generations(id, status, token_hash, revision, title, title_locked, rules, counts, source, prompt)
+  SELECT ?, 'done', ?, 1, ?, 1, rules, counts, source, '' FROM variants WHERE id=?
+`);
 // Reserve a sequence number at each edit boundary, even if the new attempt has emitted nothing yet.
 const beginEdit = db.prepare(`
   UPDATE generations SET status='running', error=NULL, attempt_id=?, feed='[]', feed_seq=feed_seq+1
   WHERE id=? AND revision=? AND status<>'running' AND ${hasCapacity}
-  RETURNING continuation_id AS priorAttemptId, feed_seq AS feedSeq
+  RETURNING continuation_id AS priorAttemptId, feed_seq AS feedSeq, title_locked AS titleLocked
 `);
 const finish = db.prepare(`
   UPDATE generations SET status='done', error=NULL, revision=revision+1, variant_id=NULL,
@@ -183,6 +188,21 @@ export function startGeneration(body: Record<string, unknown>) {
   return { id, token, runId: attemptId };
 }
 
+export function forkVariant(variantId: string, body: Record<string, unknown>) {
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  if (!title || title.length > 120)
+    throw problem(400, 'Enter a fork title of at most 120 characters.');
+  const original = readVariantTitle.get(variantId);
+  if (!original) throw problem(404, 'Variant not found.');
+  if (title.toLowerCase() === String(original.title).trim().toLowerCase())
+    throw problem(400, 'The fork title must differ from the published title.');
+
+  const id = randomUUID();
+  const token = randomBytes(32).toString('base64url');
+  if (!fork.run(id, digest(token), title, variantId).changes) throw problem(404, 'Variant not found.');
+  return { id, token };
+}
+
 export function generationStatus(id: string, token: string) {
   const row = owned<GenerationRow & DraftRow & {
     error: string | null; attemptId: string | null;
@@ -221,7 +241,9 @@ export function editGeneration(id: string, token: string, body: Record<string, u
   if (!validPrompt(body.prompt)) throw problem(400, 'Enter revision instructions of at most 8,000 characters.');
   requireAgent();
   const attemptId = randomUUID();
-  const claimed = beginEdit.get(attemptId, id, revision) as { priorAttemptId: string | null; feedSeq: number } | undefined;
+  const claimed = beginEdit.get(attemptId, id, revision) as {
+    priorAttemptId: string | null; feedSeq: number; titleLocked: number;
+  } | undefined;
   if (!claimed) {
     const row = owned<GenerationRow>(readGeneration, id, token);
     requireRevision(row.revision, revision);
@@ -231,7 +253,7 @@ export function editGeneration(id: string, token: string, body: Record<string, u
   runGeneration({
     generationId: id, attemptId, baseRevision: revision,
     ...(claimed.priorAttemptId !== null && { priorAttemptId: claimed.priorAttemptId }),
-  }, { title: '', counts, prompt: body.prompt.trim(), existing: { title, rules, source } }, claimed.feedSeq);
+  }, { title: claimed.titleLocked ? title : '', counts, prompt: body.prompt.trim(), existing: { title, rules, source } }, claimed.feedSeq);
   return { id, runId: attemptId };
 }
 

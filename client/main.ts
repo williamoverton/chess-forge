@@ -17,6 +17,11 @@ const variantPlayers = el<HTMLSelectElement>('variant-players');
 const variantPreviewBoard = el('variant-preview-board');
 const variantPreviewStatus = el('variant-preview-status');
 const createVariantRoom = el<HTMLButtonElement>('create-variant-room-button');
+const reviseVariant = el<HTMLButtonElement>('revise-variant');
+const forkVariantForm = el<HTMLFormElement>('fork-variant-form');
+const forkVariantFields = el<HTMLFieldSetElement>('fork-variant-fields');
+const forkVariantTitle = el<HTMLInputElement>('fork-variant-title');
+const forkVariantStatus = el('fork-variant-status');
 const reloadVariant = el<HTMLButtonElement>('reload-variant');
 const roomPanel = el('room');
 const draftPanel = el('draft');
@@ -155,6 +160,7 @@ let selectedVariant: { id: string } | null = null;
 let variantPreviewRequest: AbortController | null = null;
 let variantPreviewView: BoardView | null = null;
 let creatingRoom = false;
+const pendingForks = new Set<string>();
 let galleryRequest = 0;
 let gallery = new Map<string, VariantView>();
 let galleryLoading = true;
@@ -287,6 +293,47 @@ el('create-variant-room').addEventListener('submit', async event => {
   }
 });
 
+reviseVariant.addEventListener('click', () => {
+  if (!selectedVariant || variantDetails.hidden) return;
+  const open = forkVariantForm.hidden;
+  forkVariantForm.hidden = !open;
+  reviseVariant.setAttribute('aria-expanded', String(open));
+  if (open) {
+    if (forkVariantFields.disabled) message(forkVariantStatus, 'Creating your private draft…');
+    else forkVariantTitle.focus();
+  }
+});
+
+forkVariantForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const selection = selectedVariant;
+  if (!selection || variantDetails.hidden || forkVariantForm.hidden || pendingForks.has(selection.id)) return;
+  const variant = gallery.get(selection.id);
+  if (!variant) return;
+  const title = forkVariantTitle.value.trim();
+  if (!title || title.length > 120 || title.toLowerCase() === variant.title.trim().toLowerCase()) {
+    message(forkVariantStatus, 'Enter a different name, up to 120 characters.', true);
+    forkVariantTitle.focus();
+    return;
+  }
+  pendingForks.add(variant.id);
+  forkVariantFields.disabled = true;
+  message(forkVariantStatus, 'Creating your private draft…');
+  try {
+    const { id, token } = await api<{ id: string; token: string }>(`/api/variants/${encodeURIComponent(variant.id)}/fork`, {
+      body: { title },
+    });
+    rememberDraft(id, token);
+    if (selectedVariant === selection) navigate(routePath('drafts', id));
+    else if (selectedVariant?.id === variant.id) message(forkVariantStatus, '');
+  } catch (error) {
+    if (selectedVariant?.id === variant.id) message(forkVariantStatus, errorText(error), true);
+  } finally {
+    pendingForks.delete(variant.id);
+    if (selectedVariant?.id === variant.id) forkVariantFields.disabled = false;
+  }
+});
+
 generationForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (generationFields.disabled) return;
@@ -315,6 +362,17 @@ generationForm.addEventListener('submit', async event => {
 
 const draftUrl = (session: DraftSession) => `/api/generations/${encodeURIComponent(session.id)}`;
 const activeSnapshot = () => room?.snapshot ?? draft?.snapshot;
+
+function followDraftActivity(session: DraftSession, runId: string | null) {
+  if (!runId || !session.token) return;
+  el('draft-activity').hidden = false;
+  session.feed ??= openDraftFeed({
+    url: draftUrl(session), token: session.token, signal: session.controller.signal,
+    status: el('activity-status'), console: el('activity-console'),
+    log: el<HTMLOListElement>('activity-log'), empty: el('activity-empty'),
+  });
+  session.feed.follow(runId);
+}
 
 function renderDraft(session: DraftSession) {
   const state = session.state;
@@ -393,7 +451,7 @@ async function readDraft(session: DraftSession) {
       session.pendingEditRevision = undefined;
     }
     session.state = state;
-    session.feed?.follow(state.runId);
+    followDraftActivity(session, state.runId);
     session.syncError = '';
     session.retry = false;
   } catch (error) {
@@ -512,7 +570,7 @@ editDraftForm.addEventListener('submit', event => {
     });
     session.pendingEditRevision = info.revision;
     session.state = { status: 'running', draft: info, runId };
-    session.feed?.follow(runId);
+    if (draft === session) followDraftActivity(session, runId);
   });
 });
 
@@ -664,6 +722,11 @@ function applyRoute(focus = false) {
   clearVariantPreview();
   variantDetails.hidden = true;
   message(variantRoomStatus, '');
+  forkVariantForm.reset();
+  forkVariantForm.hidden = true;
+  forkVariantFields.disabled = variantId !== null && pendingForks.has(variantId);
+  reviseVariant.setAttribute('aria-expanded', 'false');
+  message(forkVariantStatus, '');
   if (selectedVariant) {
     renderVariant();
     if (focus) variantHeading.focus();
@@ -675,14 +738,7 @@ function applyRoute(focus = false) {
       snapshot: null, busy: false, retry: false, autoTest: false, syncError: '', actionError: '', testError: '',
     };
     draft = session;
-    el('draft-activity').hidden = !session.token;
-    if (session.token) {
-      session.feed = openDraftFeed({
-        url: draftUrl(session), token: session.token, signal: session.controller.signal,
-        status: el('activity-status'), console: el('activity-console'),
-        log: el<HTMLOListElement>('activity-log'), empty: el('activity-empty'),
-      });
-    }
+    el('draft-activity').hidden = true;
     el('draft-game').append(boardArea);
     editDraftPrompt.value = '';
     testCount.replaceChildren();

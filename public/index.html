@@ -71,13 +71,26 @@
         <p id="variant-status" class="message" role="status" hidden></p>
         <button type="button" class="btn" id="reload-variant" hidden>Retry loading variant</button>
         <div id="variant-details" class="panel variant-details" hidden>
-          <form id="create-variant-room" class="variant-controls">
-            <label class="field">Players
-              <select id="variant-players" required></select>
-            </label>
-            <button type="submit" class="btn primary" id="create-variant-room-button">Create room</button>
-          </form>
+          <div class="variant-controls">
+            <form id="create-variant-room" class="variant-controls">
+              <label class="field">Players
+                <select id="variant-players" required></select>
+              </label>
+              <button type="submit" class="btn primary" id="create-variant-room-button">Create room</button>
+            </form>
+            <button type="button" class="btn" id="revise-variant" aria-expanded="false" aria-controls="fork-variant-form">Revise variant</button>
+          </div>
           <p id="variant-room-status" class="message" role="status" hidden></p>
+          <form id="fork-variant-form" hidden>
+            <fieldset id="fork-variant-fields" class="form-fields" aria-label="Name the private draft">
+              <p class="panel-intro" id="fork-variant-note">Give your private copy a different name. The published variant stays unchanged.</p>
+              <label class="field">New name
+                <input id="fork-variant-title" maxlength="120" autocomplete="off" aria-describedby="fork-variant-note" required>
+              </label>
+              <button type="submit" class="btn">Create private draft</button>
+            </fieldset>
+            <p id="fork-variant-status" class="message" role="status" hidden></p>
+          </form>
           <section class="variant-preview" aria-labelledby="variant-preview-title">
             <h2 id="variant-preview-title">Starting board</h2>
             <p id="variant-preview-status" class="message" role="status"></p>
