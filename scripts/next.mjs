@@ -1,4 +1,3 @@
-// Invoke the stock Next CLI with the existing deployment's loopback defaults.
 import nextEnv from '@next/env';
 import { createRequire } from 'node:module';
 const mode = process.argv[2];

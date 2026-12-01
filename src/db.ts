@@ -47,7 +47,6 @@ function migrate(db: DatabaseSync) {
     CREATE TABLE IF NOT EXISTS generations(id TEXT PRIMARY KEY, status TEXT NOT NULL, variant_id TEXT REFERENCES variants(id), error TEXT);
   `);
   const columns = new Set(db.prepare('PRAGMA table_info(generations)').all().map(row => row.name));
-  // Legacy runs have no draft credential. Their already-published variants remain public.
   for (const [name, definition] of Object.entries({
     token_hash: 'TEXT',
     revision: 'INTEGER NOT NULL DEFAULT 0',

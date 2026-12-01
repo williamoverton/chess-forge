@@ -137,7 +137,6 @@ export async function runDurable(attempt: DurableAttempt, options: Options): Pro
   if (!catalogModel) {
     throw new GenerationFailure('model_missing_catalog', 'The required OpenRouter model is missing from the AI model catalog.');
   }
-  // The shipped catalog marks native medium as unavailable. Require the exact requested effort.
   const model: typeof catalogModel = { ...catalogModel, thinkingLevelMap: { ...catalogModel.thinkingLevelMap, medium: 'medium' } };
   const catalog = [model];
   const models = createModels();
