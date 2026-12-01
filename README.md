@@ -42,6 +42,8 @@ After claiming a seat, you can set or change your nickname for that room. Player
 
 Missed a turn? Use the room’s timeline to review an earlier board, then return to live play to move. Reviewing does not pause the game for anyone else. The activity feed below the board records whose turn it was and how the game ended. Players and spectators review positions from their own perspective, including in hidden-information variants. For rooms already underway when history was introduced, the timeline begins at the first recorded position.
 
+An arrow points from the starting square to the destination of the move that produced the displayed position. It follows the timeline while you review. You can see your own move; other viewers see an arrow only when the movement is visible from their perspective.
+
 Link to a game at `/variants/<id>` or invite friends directly to `/rooms/<id>`. A `/drafts/<id>` bookmark still requires the creator's browser credential. Reverse proxies should forward these page paths as well as `/api/` and the static assets to the Node server.
 
 ## Generation and trust

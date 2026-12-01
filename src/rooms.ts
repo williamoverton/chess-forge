@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
-import type { BoardView, Move, RoomHistory, RoomHistoryEntry, RoomHistoryPosition, RoomSnapshot } from '../shared/protocol.ts';
+import type { BoardView, LastMove, Move, RoomHistory, RoomHistoryEntry, RoomHistoryPosition, RoomSnapshot } from '../shared/protocol.ts';
 import { db } from './db.ts';
 import { runPlugin } from './engine/runtime.ts';
 
@@ -82,6 +82,12 @@ const historyPosition = db.prepare(`
   JOIN variants AS v ON v.id = r.variant_id
   WHERE h.room_id = ? AND h.revision = ?
 `);
+const historyTransition = db.prepare(`
+  SELECT h.actor, h.move, previous.state
+  FROM room_history AS h
+  JOIN room_history AS previous ON previous.room_id = h.room_id AND previous.revision = h.revision - 1
+  WHERE h.room_id = ? AND h.revision = ? AND h.actor IS NOT NULL
+`);
 
 type Room = {
   id: string;
@@ -94,11 +100,14 @@ type Room = {
   seat: number | null;
   occupied_mask: number;
 };
-type Projection = { view: BoardView; moves: Move[] };
+type Position = { state: unknown; views: Map<number | null, Promise<BoardView>> };
+type Transition = { actor: number; move: LastMove; before: Position };
+type Projection = { view: BoardView; moves: Move[]; lastMove?: LastMove };
 type Version = {
   revision: number;
-  state: unknown;
+  position: Position;
   source: string;
+  transition: Transition | null;
   projections: Map<number | null, Promise<Projection>>;
 };
 
@@ -163,13 +172,25 @@ function cacheVersion(id: string, version: Version) {
   return version;
 }
 
+function position(state: unknown): Position {
+  return { state, views: new Map() };
+}
+
+function readTransition(id: string, revision: number): Transition | null {
+  const row = historyTransition.get(id, revision) as { actor: number; move: string; state: string } | undefined;
+  if (!row) return null;
+  const { from, to } = JSON.parse(row.move) as LastMove;
+  return { actor: row.actor, move: { from, to }, before: position(JSON.parse(row.state)) };
+}
+
 function readVersion(room: Room) {
   const cached = versions.get(room.id);
   if (cached?.revision === room.revision) return cacheVersion(room.id, cached);
   const row = versionById.get(room.id, room.revision) as { state: string; source: string } | undefined;
   if (!row) return undefined;
   return cacheVersion(room.id, {
-    revision: room.revision, state: JSON.parse(row.state), source: row.source, projections: new Map(),
+    revision: room.revision, position: position(JSON.parse(row.state)), source: row.source,
+    transition: readTransition(room.id, room.revision), projections: new Map(),
   });
 }
 
@@ -190,21 +211,69 @@ async function projectView(source: string, state: unknown, seat: number | null, 
   return view;
 }
 
+function cachedView(source: string, frame: Position, seat: number | null, players: number) {
+  const cached = frame.views.get(seat);
+  if (cached) return cached;
+  const pending = projectView(source, frame.state, seat, players).catch(error => {
+    frame.views.delete(seat);
+    throw error;
+  });
+  frame.views.set(seat, pending);
+  return pending;
+}
+
+async function visibleLastMove(
+  source: string, transition: Transition | null, seat: number | null, players: number, after: BoardView,
+): Promise<LastMove | undefined> {
+  if (!transition) return undefined;
+  const { actor, move, before: frame } = transition;
+  if (seat === actor) return move;
+  const { from, to } = move;
+  if (from === to) return undefined;
+
+  const destination = after.pieces.find(piece => piece.cell === to);
+  if (destination?.seat !== actor || after.pieces.some(piece => piece.cell === from && piece.seat === actor)) {
+    return undefined;
+  }
+  // An inaccessible old projection must not break the current board response.
+  const before = await cachedView(source, frame, seat, players).catch(() => undefined);
+  if (!before || before.width !== after.width || before.height !== after.height) return undefined;
+  const origin = before.pieces.find(piece => piece.cell === from);
+  const { art, label } = destination;
+  const sameKind = (piece: BoardView['pieces'][number]) =>
+    piece.seat === actor && piece.art === art && piece.label === label;
+  if (!origin || !sameKind(origin) || before.pieces.some(piece => piece.cell === to && piece.seat === actor)) {
+    return undefined;
+  }
+  // Without piece IDs, multiple appearances/disappearances of the same kind
+  // are ambiguous (for example when fog lifts while the actor moves).
+  const stationary = new Set<number>();
+  for (const piece of before.pieces) {
+    if (piece.cell !== from && sameKind(piece)) stationary.add(piece.cell);
+  }
+  for (const piece of after.pieces) {
+    if (piece.cell !== to && sameKind(piece) && !stationary.delete(piece.cell)) return undefined;
+  }
+  if (stationary.size) return undefined;
+  return move;
+}
+
 function projection(room: Room, version: Version): Promise<Projection> {
   const { seat } = room;
   const cached = version.projections.get(seat);
   if (cached) return cached;
   const pending = (async () => {
-    const view = await projectView(version.source, version.state, seat, room.players);
+    const view = await cachedView(version.source, version.position, seat, room.players);
     let moves: Move[] = [];
     if (seat !== null && seat === room.turn && room.result === null) {
-      moves = await plugin(version.source, 'legalMoves', [version.state, seat]);
+      moves = await plugin(version.source, 'legalMoves', [version.position.state, seat]);
       const area = view.width * view.height;
       if (moves.some(({ from, to, target }) => from >= area || to >= area || (target !== undefined && target >= area))) {
         throw problem(422, 'This game returned a move outside the board.');
       }
     }
-    return { view, moves };
+    const lastMove = await visibleLastMove(version.source, version.transition, seat, room.players, view);
+    return { view, moves, ...(lastMove && { lastMove }) };
   })().catch(error => {
     version.projections.delete(seat);
     throw error;
@@ -225,6 +294,7 @@ function snapshot(room: Room, projected: Projection | null): RoomSnapshot {
     occupied: Array.from({ length: players }, (_, index) => Boolean(occupied_mask & (1 << index))),
     nicknames,
     seat, phase: phase(room), turn, revision, view: projected?.view ?? null, moves: projected?.moves ?? [], result,
+    ...(projected?.lastMove && { lastMove: projected.lastMove }),
   };
 }
 
@@ -263,8 +333,13 @@ async function getHistoryPosition(id: string, hash: string | null, value: string
     state: string; turn: number; result: string | null; source: string;
   } | undefined;
   if (!row) throw problem(404, 'Room position not found.');
-  const view = await projectView(row.source, JSON.parse(row.state), seat, players);
-  return { view, turn: row.turn, result: row.result };
+  const cached = versions.get(id);
+  const current = cached?.revision === revision ? cached : undefined;
+  const frame = current?.position ?? position(JSON.parse(row.state));
+  const view = await cachedView(row.source, frame, seat, players);
+  const transition = current ? current.transition : readTransition(id, revision);
+  const lastMove = await visibleLastMove(row.source, transition, seat, players, view);
+  return { view, turn: row.turn, result: row.result, ...(lastMove && { lastMove }) };
 }
 
 function record(body: unknown): Record<string, unknown> {
@@ -345,21 +420,23 @@ async function moveInRoom(id: string, body: unknown, hash: string | null) {
 
   applying.set(id, revision);
   try {
-    const applied: { state: unknown; nextTurn: number; result?: string } = await plugin(version.source, 'applyMove', [version.state, move]);
+    const applied: { state: unknown; nextTurn: number; result?: string } = await plugin(version.source, 'applyMove', [version.position.state, move]);
     if (!Number.isInteger(applied.nextTurn) || applied.nextTurn < 0 || applied.nextTurn >= room.players) {
       throw problem(422, 'This game returned an invalid turn.');
     }
     const next: Room = {
       ...room, turn: applied.nextTurn, result: applied.result ?? null, revision: revision + 1,
     };
+    const { from, to, label } = move;
     const nextVersion: Version = {
-      revision: next.revision, state: applied.state, source: version.source, projections: new Map(),
+      revision: next.revision, position: position(applied.state), source: version.source,
+      transition: { actor: room.seat, move: { from, to }, before: version.position }, projections: new Map(),
     };
     // Prepare the response before committing so a plugin view error cannot turn a
     // committed move into a reported failure. The write still checks the exact revision.
     const projected = await projection(next, nextVersion);
-    const state = JSON.stringify(nextVersion.state);
-    const details = JSON.stringify({ from: move.from, to: move.to, label: move.label });
+    const state = JSON.stringify(nextVersion.position.state);
+    const details = JSON.stringify({ from, to, label });
     transaction(() => {
       const { changes } = applyVersion.run(state, next.turn, next.result, id, revision);
       if (changes !== 1) throw staleMove();

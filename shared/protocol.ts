@@ -32,6 +32,8 @@ export interface Move {
   label?: string;
 }
 
+export type LastMove = Pick<Move, 'from' | 'to'>;
+
 export interface RoomSnapshot {
   id: string;
   title: string;
@@ -45,6 +47,8 @@ export interface RoomSnapshot {
   turn: number;
   revision: number;
   view: BoardView | null;
+  /** Arrow endpoints when the last move can be shown to this viewer. */
+  lastMove?: LastMove;
   moves: Move[];
   result: string | null;
 }
@@ -63,6 +67,7 @@ export interface RoomHistory {
 
 export interface RoomHistoryPosition {
   view: BoardView;
+  lastMove?: LastMove;
   turn: number;
   result: string | null;
 }

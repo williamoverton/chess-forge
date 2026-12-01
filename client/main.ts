@@ -800,6 +800,7 @@ function clearHistoryControls() {
   historyPanel.hidden = true;
   historyFeed.replaceChildren();
   board.classList.remove('is-awaiting-position');
+  clearLastMoveArrow();
 }
 
 function resetNicknameForm() {
@@ -1176,9 +1177,11 @@ function renderRoom(session: RoomSession, positionChanged: boolean) {
 function renderRoomPosition(session: RoomSession) {
   const snapshot = session.snapshot!;
   const selection = session.history.selection;
-  const view = displayedBoard();
+  const position = selection ? selection.position : snapshot;
+  const view = position?.view;
   // Keep the slider in place while its request is pending. Never show an unrelated board as the chosen position.
   board.classList.toggle('is-awaiting-position', !!selection && !view);
+  if (!view) clearLastMoveArrow();
   if (selection && !view) {
     paintSelection();
     return;
@@ -1186,7 +1189,7 @@ function renderRoomPosition(session: RoomSession) {
   resetSelection();
   boardStage.hidden = !view;
   el('board-empty').hidden = !!view;
-  if (view) renderBoard(view, selection ? 'historical' : snapshot.phase === 'finished' ? 'final' : 'live');
+  if (view) renderBoard(view, selection ? 'historical' : snapshot.phase === 'finished' ? 'final' : 'live', position?.lastMove);
   else el('board-placeholder').textContent = snapshot.phase === 'finished' ? 'The final board is unavailable.'
     : 'The game starts when all seats are filled.';
 }
@@ -1287,7 +1290,34 @@ function renderVariantPreview(view: BoardView, players: string) {
   variantPreviewBoard.replaceChildren(rows);
 }
 
-function renderBoard(view: BoardView, kind: 'historical' | 'final' | 'live') {
+function clearLastMoveArrow() {
+  board.querySelector('.last-move-arrow')?.remove();
+}
+
+function lastMoveArrow(view: BoardView, { from, to }: NonNullable<RoomSnapshot['lastMove']>) {
+  if (from === to) return;
+  const x = from % view.width + 0.5;
+  const y = Math.floor(from / view.width) + 0.5;
+  const dx = to % view.width + 0.5 - x;
+  const dy = Math.floor(to / view.width) + 0.5 - y;
+  // Stop short of the destination center so the arriving piece doesn't cover the arrowhead.
+  const tip = Math.hypot(dx, dy) - 0.48;
+  const neck = tip - 0.25;
+  const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNs, 'svg');
+  svg.classList.add('last-move-arrow');
+  svg.setAttribute('viewBox', `0 0 ${view.width} ${view.height}`);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  const path = document.createElementNS(svgNs, 'path');
+  path.setAttribute('d', `M0 -.07 H${neck} V-.18 L${tip} 0 L${neck} .18 V.07 H0 Z`);
+  path.setAttribute('transform', `translate(${x} ${y}) rotate(${angle})`);
+  svg.append(path);
+  return svg;
+}
+
+function renderBoard(view: BoardView, kind: 'historical' | 'final' | 'live', lastMove?: RoomSnapshot['lastMove']) {
   const snapshot = room?.snapshot;
   const focused = document.activeElement instanceof HTMLElement && board.contains(document.activeElement);
   const pieces = new Map(view.pieces.map(piece => [piece.cell, piece]));
@@ -1313,6 +1343,8 @@ function renderBoard(view: BoardView, kind: 'historical' | 'final' | 'live') {
     cells.append(square);
     squares.push(square);
   }
+  const arrow = lastMove && lastMoveArrow(view, lastMove);
+  if (arrow) cells.append(arrow);
   board.replaceChildren(cells);
   paintSelection();
   if (focused) squares[keyboardCell].focus({ preventScroll: true });
