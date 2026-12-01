@@ -38,6 +38,10 @@ Pi Durable stores private conversation transcripts, tool results, and workspace 
 
 Open a room from the gallery and share its URL on Discord. The link allows watching or claiming an open seat. Control of a claimed seat stays with that browser's private credential; clearing site storage loses the seat. The game begins when all seats fill. Drag or tap to move; if the rules require a second target, pick it to commit the whole move. There are no accounts, AI players, or chat.
 
+After claiming a seat, you can set or change your nickname for that room. Players and spectators can see it. Use up to 32 characters: English letters (`A–Z`, `a–z`) and spaces only. Without a nickname, your seat keeps its default label.
+
+Missed a turn? Use the room’s timeline to review an earlier board, then return to live play to move. Reviewing does not pause the game for anyone else. The activity feed below the board records whose turn it was and how the game ended. Players and spectators review positions from their own perspective, including in hidden-information variants. For rooms already underway when history was introduced, the timeline begins at the first recorded position.
+
 Link to a game at `/variants/<id>` or invite friends directly to `/rooms/<id>`. A `/drafts/<id>` bookmark still requires the creator's browser credential. Reverse proxies should forward these page paths as well as `/api/` and the static assets to the Node server.
 
 ## Generation and trust

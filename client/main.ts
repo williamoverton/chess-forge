@@ -1,4 +1,6 @@
-import type { BoardView, Cell, GenerationView, Move, RoomSnapshot, VariantView } from '../shared/protocol.ts';
+import type {
+  BoardView, Cell, GenerationView, Move, RoomHistory, RoomHistoryEntry, RoomHistoryPosition, RoomSnapshot, VariantView,
+} from '../shared/protocol.ts';
 import { downloadRules, renderRules } from './rules.ts';
 import { openDraftFeed, type DraftFeed } from './feed.ts';
 import { clearEnding, showEnding } from './endgame.ts';
@@ -40,11 +42,20 @@ const reloadGallery = el<HTMLButtonElement>('reload-gallery');
 const generationForm = el<HTMLFormElement>('generation-form');
 const generationFields = el<HTMLFieldSetElement>('generation-fields');
 const joinButton = el<HTMLButtonElement>('join-room');
+const nicknameForm = el<HTMLFormElement>('nickname-form');
+const nicknameInput = el<HTMLInputElement>('nickname');
+const saveNickname = el<HTMLButtonElement>('save-nickname');
+const nicknameStatus = el('nickname-status');
 const shareButton = el<HTMLButtonElement>('share-room');
 const board = el('board');
 const boardStage = el('board-stage');
 const cancelButton = el<HTMLButtonElement>('cancel-move');
 const choices = el('move-choices');
+const historyPanel = el('room-history');
+const historySlider = el<HTMLInputElement>('history-slider');
+const historyFeed = el<HTMLOListElement>('history-feed');
+const returnLive = el<HTMLButtonElement>('return-live');
+const retryHistoryPosition = el<HTMLButtonElement>('retry-history-position');
 
 class ApiError extends Error {
   readonly status: number;
@@ -99,11 +110,31 @@ interface RoomSession {
   token?: string;
   controller: AbortController;
   snapshot: RoomSnapshot | null;
+  history: RoomTimeline;
   busy: boolean;
   mutation: number;
   actionError: string;
   refreshError: string;
   timer?: number;
+}
+
+interface HistorySelection {
+  index: number;
+  request?: AbortController;
+  position?: RoomHistoryPosition;
+  error?: string;
+}
+
+interface RoomTimeline {
+  entries: RoomHistoryEntry[];
+  syncedThrough: number;
+  loading: boolean;
+  error: string;
+  selection?: HistorySelection;
+}
+
+function newTimeline(): RoomTimeline {
+  return { entries: [], syncedThrough: -1, loading: false, error: '' };
 }
 
 interface DraftSession {
@@ -362,6 +393,10 @@ generationForm.addEventListener('submit', async event => {
 
 const draftUrl = (session: DraftSession) => `/api/generations/${encodeURIComponent(session.id)}`;
 const activeSnapshot = () => room?.snapshot ?? draft?.snapshot;
+const displayedBoard = () => {
+  const selection = room?.history.selection;
+  return selection ? selection.position?.view : activeSnapshot()?.view;
+};
 
 function followDraftActivity(session: DraftSession, runId: string | null) {
   if (!runId || !session.token) return;
@@ -532,7 +567,7 @@ async function submitDraftTest(session: DraftSession, players: number, move?: Mo
   if (draft !== session) return;
   session.snapshot = snapshot;
   renderDraft(session);
-  if (snapshot.view) renderBoard(snapshot.view, snapshot.phase === 'finished');
+  if (snapshot.view) renderBoard(snapshot.view, snapshot.phase === 'finished' ? 'final' : 'live');
   if (snapshot.phase === 'finished') showEnding('test', snapshot.result);
 }
 
@@ -594,6 +629,203 @@ publishDraft.addEventListener('click', () => {
 
 const roomUrl = (session: RoomSession) => `/api/rooms/${encodeURIComponent(session.id)}`;
 
+function seatName(snapshot: RoomSnapshot | null | undefined, seat: number) {
+  return snapshot?.nicknames?.[seat] ?? `Player ${seat + 1}`;
+}
+
+function positionLabel(snapshot: RoomSnapshot, entry: RoomHistoryEntry, index: number) {
+  if (entry.actor === null) {
+    return entry.revision === snapshot.players - 1 ? 'Starting position' : 'First recorded position';
+  }
+  return `Position ${index + 1} · after ${seatName(snapshot, entry.actor)} moved`;
+}
+
+function renderHistoryControls(session: RoomSession) {
+  const { entries, selection, loading, error } = session.history;
+  const snapshot = session.snapshot!;
+  historyPanel.hidden = !snapshot.view;
+  const live = snapshot.phase === 'finished' ? 'Live position · game over' : 'Live position';
+  const label = selection ? positionLabel(snapshot, entries[selection.index], selection.index) : live;
+  const end = String(entries.length);
+  if (historySlider.max !== end) historySlider.max = end;
+  const index = selection?.index ?? entries.length;
+  if (historySlider.valueAsNumber !== index) historySlider.valueAsNumber = index;
+  historySlider.setAttribute('aria-valuetext', label);
+  historySlider.disabled = !entries.length;
+  returnLive.disabled = !selection;
+  retryHistoryPosition.hidden = !selection?.error;
+  message(el('history-position'), selection
+    ? (selection.error ? `${label} · position unavailable` : selection.position ? `Reviewing: ${label}` : `Loading: ${label}`)
+    : entries.length ? live : loading ? 'Loading game history…' : error ? '' : 'No recorded positions.');
+  message(el('history-message'),
+    selection?.error || (error ? 'Could not load game history. Retrying automatically…' : ''), true);
+}
+
+function historyEventLabel(snapshot: RoomSnapshot, entry: RoomHistoryEntry, index: number) {
+  if (entry.actor === null) {
+    return entry.revision === snapshot.players - 1 ? 'Game started' : 'First recorded position';
+  }
+  const player = entry.actor === snapshot.seat && !snapshot.nicknames?.[entry.actor]
+    ? 'You' : seatName(snapshot, entry.actor);
+  return `Position ${index + 1} · ${player} moved`;
+}
+
+function updateHistoryEventNames(session: RoomSession) {
+  const snapshot = session.snapshot!;
+  session.history.entries.forEach((entry, index) => {
+    if (entry.actor === null) return;
+    const label = historyFeed.children[index]?.firstElementChild?.firstChild;
+    if (!(label instanceof Text)) return;
+    const next = historyEventLabel(snapshot, entry, index);
+    if (label.data !== next) label.data = next;
+  });
+}
+
+function appendHistoryEvents(session: RoomSession, entries: RoomHistoryEntry[]) {
+  const snapshot = session.snapshot!;
+  const items = document.createDocumentFragment();
+  for (const entry of entries) {
+    const index = session.history.entries.length;
+    session.history.entries.push(entry);
+    const item = document.createElement('li');
+    const event = document.createElement('button');
+    event.type = 'button';
+    event.className = 'history-event';
+    event.dataset.index = String(index);
+    event.append(historyEventLabel(snapshot, entry, index));
+    if (entry.actor !== null && entry.actor === snapshot.seat && entry.move) {
+      const detail = document.createElement('bdi');
+      detail.className = 'history-event-detail';
+      // Move cell IDs refer to the preceding board, whose dimensions may differ from this position.
+      detail.textContent = entry.move.label || `Cell ${entry.move.from + 1} → ${entry.move.to + 1}`;
+      event.append(' · ', detail);
+    }
+    if (entry.result !== null) {
+      const result = document.createElement('span');
+      result.className = 'history-result';
+      const text = document.createElement('bdi');
+      text.textContent = entry.result;
+      result.append('Game over: ', text);
+      event.append(result);
+    }
+    item.append(event);
+    items.append(item);
+  }
+  historyFeed.append(items);
+}
+
+async function syncRoomHistory(session: RoomSession) {
+  const timeline = session.history;
+  const snapshot = session.snapshot;
+  if (!snapshot?.view || timeline.loading || timeline.syncedThrough >= snapshot.revision) return;
+  timeline.loading = true;
+  renderHistoryControls(session);
+  const after = timeline.entries.at(-1)?.revision ?? -1;
+  try {
+    const { entries } = await api<RoomHistory>(`${roomUrl(session)}/history?after=${after}`, {
+      token: session.token, signal: session.controller.signal,
+    });
+    if (room !== session || session.history !== timeline) return;
+    appendHistoryEvents(session, entries);
+    timeline.syncedThrough = Math.max(snapshot.revision, entries.at(-1)?.revision ?? -1);
+    timeline.error = '';
+  } catch (error) {
+    if (room !== session || session.history !== timeline) return;
+    timeline.error = errorText(error);
+  } finally {
+    timeline.loading = false;
+  }
+  renderHistoryControls(session);
+  if (!timeline.error) void syncRoomHistory(session);
+}
+
+async function fetchHistoryPosition(session: RoomSession, selection: HistorySelection) {
+  const request = new AbortController();
+  const revision = session.history.entries[selection.index].revision;
+  selection.request = request;
+  selection.error = undefined;
+  renderRoomPosition(session);
+  renderHistoryControls(session);
+  try {
+    selection.position = await api<RoomHistoryPosition>(`${roomUrl(session)}/history/${revision}`, {
+      token: session.token, signal: request.signal,
+    });
+  } catch (error) {
+    selection.error = `Could not load this position. ${errorText(error)}`;
+  }
+  if (room !== session || session.history.selection !== selection || request.signal.aborted) return;
+  selection.request = undefined;
+  renderRoomPosition(session);
+  renderHistoryControls(session);
+}
+
+function selectHistoryPosition(session: RoomSession, index: number) {
+  const { entries, selection } = session.history;
+  if (selection?.index === index || index < 0 || index > entries.length) return;
+  selection?.request?.abort();
+  if (selection) historyFeed.children[selection.index]?.firstElementChild?.removeAttribute('aria-current');
+  resetSelection();
+  if (index === entries.length) {
+    session.history.selection = undefined;
+    if (document.activeElement === returnLive) historySlider.focus();
+    renderRoomPosition(session);
+    renderHistoryControls(session);
+  } else {
+    const next = { index };
+    session.history.selection = next;
+    historyFeed.children[index]?.firstElementChild?.setAttribute('aria-current', 'true');
+    void fetchHistoryPosition(session, next);
+  }
+}
+
+historySlider.addEventListener('input', () => {
+  if (room) selectHistoryPosition(room, historySlider.valueAsNumber);
+});
+historyFeed.addEventListener('click', event => {
+  const entry = event.target instanceof Element && event.target.closest<HTMLButtonElement>('.history-event');
+  if (room && entry) selectHistoryPosition(room, Number(entry.dataset.index));
+});
+returnLive.addEventListener('click', () => {
+  if (room) selectHistoryPosition(room, room.history.entries.length);
+});
+retryHistoryPosition.addEventListener('click', () => {
+  const selection = room?.history.selection;
+  if (room && selection?.error && !selection.request) {
+    if (document.activeElement === retryHistoryPosition) historySlider.focus();
+    void fetchHistoryPosition(room, selection);
+  }
+});
+
+function clearHistoryControls() {
+  historyPanel.hidden = true;
+  historyFeed.replaceChildren();
+  board.classList.remove('is-awaiting-position');
+}
+
+function resetNicknameForm() {
+  nicknameForm.hidden = true;
+  nicknameInput.defaultValue = '';
+  nicknameInput.value = '';
+  nicknameInput.readOnly = false;
+  saveNickname.disabled = false;
+  message(nicknameStatus, '');
+}
+
+function setRoomToken(session: RoomSession, token: string) {
+  if (session.token === token) return;
+  session.history.selection?.request?.abort();
+  session.history = newTimeline();
+  session.token = token;
+  session.snapshot = null;
+  resetNicknameForm();
+  if (boardArea.contains(document.activeElement)) el('room-title').focus();
+  resetSelection();
+  clearHistoryControls();
+  boardStage.hidden = true;
+  el('board-empty').hidden = false;
+  el('board-placeholder').textContent = 'Refreshing the board…';
+}
+
 function showRoomMessage(session: RoomSession) {
   message(el('room-message'), session.actionError || session.refreshError, true);
 }
@@ -601,14 +833,24 @@ function showRoomMessage(session: RoomSession) {
 function acceptSnapshot(session: RoomSession, snapshot: RoomSnapshot) {
   if (room !== session || snapshot.id !== session.id) return;
   const before = session.snapshot;
-  if (before && (before.revision > snapshot.revision ||
-    (before.revision === snapshot.revision && before.seat === snapshot.seat))) return;
-  session.snapshot = snapshot;
-  renderRoom(session);
-  if (snapshot.phase === 'finished' && (before?.phase !== 'finished' || before.result !== snapshot.result)) {
-    // An already-finished room opens on its final position without replaying the celebration.
-    showEnding('room', snapshot.result, before !== null && before.phase !== 'finished');
+  if (before && before.revision > snapshot.revision) return;
+  const positionChanged = !before || before.revision !== snapshot.revision || before.seat !== snapshot.seat;
+  const namesChanged = !!before && snapshot.occupied.some((_, index) =>
+    (before.nicknames?.[index] ?? null) !== (snapshot.nicknames?.[index] ?? null));
+  if (positionChanged || namesChanged) {
+    // Keep the current legal-move objects and selection when only room metadata changed.
+    session.snapshot = positionChanged ? snapshot : { ...before!, nicknames: snapshot.nicknames };
+    renderRoom(session, positionChanged);
+    if (namesChanged) {
+      updateHistoryEventNames(session);
+      if (!positionChanged || session.history.selection) updateBoardSeatNames(session.snapshot);
+    }
+    if (snapshot.phase === 'finished' && (before?.phase !== 'finished' || before.result !== snapshot.result)) {
+      // An already-finished room opens on its final position without replaying the celebration.
+      showEnding('room', snapshot.result, before !== null && before.phase !== 'finished');
+    }
   }
+  void syncRoomHistory(session);
 }
 
 async function refreshRoom(session: RoomSession): Promise<boolean> {
@@ -649,6 +891,7 @@ async function roomAction(action: (session: RoomSession) => Promise<void>) {
   session.actionError = '';
   showRoomMessage(session);
   joinButton.disabled = true;
+  saveNickname.disabled = true;
   paintSelection();
   try {
     await action(session);
@@ -658,6 +901,7 @@ async function roomAction(action: (session: RoomSession) => Promise<void>) {
     if (room === session) {
       session.busy = false;
       joinButton.disabled = false;
+      saveNickname.disabled = false;
       showRoomMessage(session);
       paintSelection();
     }
@@ -670,9 +914,45 @@ joinButton.addEventListener('click', () => void roomAction(async session => {
   });
   rememberToken(session.id, token);
   if (room !== session) return;
-  session.token = token;
+  setRoomToken(session, token);
   await refreshRoom(session);
 }));
+
+nicknameInput.addEventListener('input', () => message(nicknameStatus, ''));
+nicknameForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const session = room;
+  const seat = session?.snapshot?.seat;
+  const token = session?.token;
+  if (!session || session.busy || seat == null || !token) return;
+  const rawName = nicknameInput.value;
+  const name = rawName.trim();
+  if (/[^A-Za-z ]/.test(rawName) || !name || name.length > 32) {
+    message(nicknameStatus, 'Use 1–32 characters: letters A–Z or a–z, and spaces.', true);
+    nicknameInput.focus();
+    return;
+  }
+  void roomAction(async () => {
+    nicknameInput.readOnly = true;
+    message(nicknameStatus, 'Saving nickname…');
+    try {
+      const { nickname } = await api<{ nickname: string }>(`${roomUrl(session)}/nickname`, {
+        body: { nickname: rawName }, token, signal: session.controller.signal,
+      });
+      const current = session.snapshot;
+      if (room !== session || session.token !== token || current?.seat !== seat) return;
+      const nicknames = current.occupied.map((_, index) =>
+        index === seat ? nickname : current.nicknames?.[index] ?? null);
+      nicknameInput.value = nickname;
+      acceptSnapshot(session, { ...current, nicknames });
+      message(nicknameStatus, 'Nickname saved.');
+    } catch (error) {
+      if (room === session && session.token === token) message(nicknameStatus, errorText(error), true);
+    } finally {
+      if (room === session && session.token === token) nicknameInput.readOnly = false;
+    }
+  });
+});
 
 function sendMove(move: Move) {
   const session = draft;
@@ -682,7 +962,7 @@ function sendMove(move: Move) {
     return;
   }
   const snapshot = room?.snapshot;
-  if (!snapshot) return;
+  if (!snapshot || room?.history.selection) return;
   resetSelection();
   void roomAction(async session => {
     const token = session.token;
@@ -703,12 +983,15 @@ function applyRoute(focus = false) {
   if (room) {
     clearTimeout(room.timer);
     room.controller.abort();
+    room.history.selection?.request?.abort();
   }
   if (draft) {
     clearTimeout(draft.timer);
     draft.controller.abort();
   }
   resetSelection();
+  clearHistoryControls();
+  resetNicknameForm();
   clearEnding();
   el('ending-share-status').textContent = '';
   keyboardCell = 0;
@@ -759,7 +1042,7 @@ function applyRoute(focus = false) {
     return;
   }
   const session: RoomSession = {
-    id, token: roomToken(id), controller: new AbortController(), snapshot: null,
+    id, token: roomToken(id), controller: new AbortController(), snapshot: null, history: newTimeline(),
     busy: false, mutation: 0, actionError: '', refreshError: '',
   };
   room = session;
@@ -808,9 +1091,7 @@ window.addEventListener('storage', event => {
   }
   const session = room;
   if (!session || event.key !== tokenKey(session.id) || !event.newValue || event.newValue === session.token) return;
-  session.token = event.newValue;
-  resetSelection();
-  paintSelection();
+  setRoomToken(session, event.newValue);
   void refreshRoom(session);
 });
 document.addEventListener('click', event => {
@@ -840,17 +1121,26 @@ async function copyRoomLink(status: HTMLElement) {
 shareButton.addEventListener('click', () => void copyRoomLink(el('share-status')));
 el('copy-finished-room').addEventListener('click', () => void copyRoomLink(el('ending-share-status')));
 
-function renderRoom(session: RoomSession) {
+function renderRoom(session: RoomSession, positionChanged: boolean) {
   const snapshot = session.snapshot!;
-  const { seat, turn, occupied, phase, view } = snapshot;
+  const { seat, turn, occupied, phase } = snapshot;
   el('room-title').textContent = snapshot.title;
   const count = occupied.filter(Boolean).length;
   const remaining = snapshot.players - count;
   message(el('room-phase'), phase === 'lobby'
     ? `Waiting for ${remaining} more ${remaining === 1 ? 'player' : 'players'}`
     : phase === 'finished' ? ''
-      : seat === turn ? 'Your turn' : `Player ${turn + 1} to move`);
-  message(el('room-identity'), seat === null ? 'Watching' : `You're Player ${seat + 1}`);
+      : seat === turn ? 'Your turn' : `${seatName(snapshot, turn)} to move`);
+  message(el('room-identity'), seat === null ? 'Watching' : `You're ${seatName(snapshot, seat)}`);
+  nicknameForm.hidden = seat === null;
+  if (seat !== null) {
+    const nickname = snapshot.nicknames?.[seat] ?? '';
+    if (nicknameInput.defaultValue !== nickname) {
+      const pristine = nicknameInput.value === nicknameInput.defaultValue;
+      nicknameInput.defaultValue = nickname;
+      if (pristine) nicknameInput.value = nickname;
+    }
+  }
   el('room-details').hidden = false;
   renderRules(el('room-rules'), snapshot.rules);
   const rows = occupied.map((filled, index) => {
@@ -860,7 +1150,8 @@ function renderRoom(session: RoomSession) {
     row.classList.toggle('is-occupied', filled);
     row.classList.toggle('is-turn', phase === 'playing' && index === turn);
     const player = document.createElement('span');
-    player.textContent = `Player ${index + 1}`;
+    player.className = 'seat-name';
+    player.textContent = seatName(snapshot, index);
     const note = document.createElement('span');
     note.className = 'seat-note';
     const labels = filled ? [] : ['Open seat'];
@@ -875,13 +1166,28 @@ function renderRoom(session: RoomSession) {
   el('seats').replaceChildren(...rows);
   joinButton.hidden = seat !== null || phase !== 'lobby' || count >= snapshot.players;
   if (joining && joinButton.hidden) el('room-title').focus();
+  if (positionChanged && !session.history.selection) {
+    renderRoomPosition(session);
+    if (lostBoardFocus && !boardStage.hidden) squares[keyboardCell]?.focus();
+  }
+  renderHistoryControls(session);
+}
+
+function renderRoomPosition(session: RoomSession) {
+  const snapshot = session.snapshot!;
+  const selection = session.history.selection;
+  const view = displayedBoard();
+  // Keep the slider in place while its request is pending. Never show an unrelated board as the chosen position.
+  board.classList.toggle('is-awaiting-position', !!selection && !view);
+  if (selection && !view) {
+    paintSelection();
+    return;
+  }
   resetSelection();
   boardStage.hidden = !view;
   el('board-empty').hidden = !!view;
-  if (view) {
-    renderBoard(view, phase === 'finished');
-    if (lostBoardFocus) squares[keyboardCell].focus();
-  } else el('board-placeholder').textContent = phase === 'finished' ? 'The final board is unavailable.'
+  if (view) renderBoard(view, selection ? 'historical' : snapshot.phase === 'finished' ? 'final' : 'live');
+  else el('board-placeholder').textContent = snapshot.phase === 'finished' ? 'The final board is unavailable.'
     : 'The game starts when all seats are filled.';
 }
 
@@ -920,9 +1226,18 @@ function pieceNode(piece: BoardView['pieces'][number]) {
 
 type BoardMarker = NonNullable<BoardView['markers']>[number];
 
+function squareLabel(
+  name: string, piece: BoardView['pieces'][number] | undefined, blocked: boolean,
+  marker: BoardMarker | undefined, snapshot?: RoomSnapshot | null,
+) {
+  const label = piece ? `${seatName(snapshot, piece.seat)} ${piece.label}` : blocked ? 'blocked' : 'empty';
+  return marker ? `${name}, ${label}, marker: ${marker.label}` : `${name}, ${label}`;
+}
+
 function fillSquare(
   square: HTMLElement, view: BoardView, cell: Cell, piece: BoardView['pieces'][number] | undefined,
   blocked: boolean, marker: BoardMarker | undefined,
+  snapshot?: RoomSnapshot | null,
 ) {
   const x = cell % view.width;
   const y = Math.floor(cell / view.width);
@@ -942,8 +1257,7 @@ function fillSquare(
     square.append(badge);
     square.title = marker.label;
   }
-  const label = piece ? `Player ${piece.seat + 1} ${piece.label}` : blocked ? 'blocked' : 'empty';
-  return marker ? `${name}, ${label}, marker: ${marker.label}` : `${name}, ${label}`;
+  return squareLabel(name, piece, blocked, marker, snapshot);
 }
 
 function renderVariantPreview(view: BoardView, players: string) {
@@ -973,16 +1287,19 @@ function renderVariantPreview(view: BoardView, players: string) {
   variantPreviewBoard.replaceChildren(rows);
 }
 
-function renderBoard(view: BoardView, finished: boolean) {
+function renderBoard(view: BoardView, kind: 'historical' | 'final' | 'live') {
+  const snapshot = room?.snapshot;
   const focused = document.activeElement instanceof HTMLElement && board.contains(document.activeElement);
   const pieces = new Map(view.pieces.map(piece => [piece.cell, piece]));
   const blocked = new Set(view.blocked);
   const markers = new Map(view.markers?.map(marker => [marker.cell, marker]));
   boardStage.style.setProperty('--columns', String(view.width));
   boardStage.style.setProperty('--rows', String(view.height));
-  board.setAttribute('aria-label', `${finished ? 'Final' : 'Game'} board, ${view.width} columns by ${view.height} rows`);
-  board.setAttribute('aria-description', finished ? 'Use the arrow keys to review the final position.'
-    : 'Use the arrow keys to navigate, Enter to select a square, and Escape to cancel a move.');
+  const title = kind === 'final' ? 'Final' : kind === 'historical' ? 'Historical' : 'Game';
+  board.setAttribute('aria-label', `${title} board, ${view.width} columns by ${view.height} rows`);
+  board.setAttribute('aria-description', kind === 'live'
+    ? 'Use the arrow keys to navigate, Enter to select a square, and Escape to cancel a move.'
+    : 'Use the arrow keys to explore this position.');
   keyboardCell = Math.min(keyboardCell, view.width * view.height - 1);
   const cells = document.createDocumentFragment();
   squares = [];
@@ -990,14 +1307,28 @@ function renderBoard(view: BoardView, finished: boolean) {
     const square = document.createElement('button');
     square.type = 'button';
     square.tabIndex = cell === keyboardCell ? 0 : -1;
-    if (finished) square.setAttribute('aria-disabled', 'true');
-    square.dataset.label = fillSquare(square, view, cell, pieces.get(cell), blocked.has(cell), markers.get(cell));
+    if (kind !== 'live') square.setAttribute('aria-disabled', 'true');
+    square.dataset.label = fillSquare(square, view, cell, pieces.get(cell), blocked.has(cell), markers.get(cell), snapshot);
+    if (kind === 'historical') square.setAttribute('aria-label', square.dataset.label);
     cells.append(square);
     squares.push(square);
   }
   board.replaceChildren(cells);
   paintSelection();
   if (focused) squares[keyboardCell].focus({ preventScroll: true });
+}
+
+function updateBoardSeatNames(snapshot: RoomSnapshot) {
+  const view = displayedBoard();
+  if (!view) return;
+  const markers = new Map(view.markers?.map(marker => [marker.cell, marker]));
+  for (const piece of view.pieces) {
+    const square = squares[piece.cell];
+    const label = squareLabel(coord(view, piece.cell), piece, false, markers.get(piece.cell), snapshot);
+    square.dataset.label = label;
+    if (room?.history.selection) square.setAttribute('aria-label', label);
+  }
+  paintSelection();
 }
 
 function coordinateMark(kind: 'file' | 'rank', text: string) {
@@ -1014,7 +1345,8 @@ function boardBusy() {
 
 function legalMoves() {
   const snapshot = activeSnapshot();
-  return !boardBusy() && snapshot?.phase === 'playing' && snapshot.seat === snapshot.turn ? snapshot.moves : [];
+  return !room?.history.selection && !boardBusy() && snapshot?.phase === 'playing' && snapshot.seat === snapshot.turn
+    ? snapshot.moves : [];
 }
 
 function resetSelection() {
@@ -1029,6 +1361,20 @@ function resetSelection() {
 function paintSelection() {
   const snapshot = activeSnapshot();
   if (!snapshot?.view) return;
+  const selected = room?.history.selection;
+  const finalLabel = el('final-board-label');
+  const instructionLabel = el('board-instruction');
+  cancelButton.hidden = source === null;
+  if (selected) {
+    finalLabel.hidden = true;
+    const position = selected.position;
+    const summary = position
+      ? [position.result !== null ? `Game over: ${position.result}` : `${seatName(snapshot, position.turn)} to move.`,
+          position.view.status === position.result ? '' : position.view.status].filter(Boolean).join(' ')
+      : selected.error ? 'Historical board unavailable.' : 'Loading historical board…';
+    message(instructionLabel, summary);
+    return;
+  }
   const moves = legalMoves();
   const sources = new Set(moves.map(move => move.from));
   const destinations = new Set<Cell>();
@@ -1052,9 +1398,6 @@ function paintSelection() {
       : cell === destination ? 'chosen destination' : cell === source ? 'selected piece' : canDrag ? 'can move' : '';
     square.setAttribute('aria-label', hint ? `${square.dataset.label}, ${hint}` : square.dataset.label!);
   }
-  cancelButton.hidden = source === null;
-  const finalLabel = el('final-board-label');
-  const instructionLabel = el('board-instruction');
   if (snapshot.phase === 'finished') {
     const status = snapshot.view.status;
     message(instructionLabel, '');
@@ -1155,7 +1498,7 @@ board.addEventListener('focusin', event => {
   square.tabIndex = 0;
 });
 board.addEventListener('keydown', event => {
-  const view = activeSnapshot()?.view;
+  const view = displayedBoard();
   const square = boardCell(event.target);
   if (!view || !square) return;
   const cell = Number(square.dataset.cell);
@@ -1266,7 +1609,7 @@ async function loadArt() {
       const url = new URL(value, location.origin);
       if (url.origin === location.origin && url.pathname.startsWith('/art/')) art.set(id, url.pathname);
     }
-    const view = activeSnapshot()?.view;
+    const view = displayedBoard();
     if (view) {
       for (const piece of view.pieces) {
         if (art.has(piece.art)) squares[piece.cell]?.querySelector('.piece')?.replaceWith(pieceNode(piece));

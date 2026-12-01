@@ -223,11 +223,31 @@
               </div>
               <div id="move-choices" role="group" aria-label="Move choices" hidden></div>
             </div>
+            <section id="room-history" class="panel room-history" aria-labelledby="room-history-title" hidden>
+              <div class="history-heading">
+                <h2 id="room-history-title">Game history</h2>
+                <button type="button" class="btn compact" id="return-live" disabled>Return to live</button>
+              </div>
+              <label class="field" for="history-slider">Review a position</label>
+              <input id="history-slider" type="range" min="0" max="0" value="0" step="1" aria-valuetext="Live position" disabled>
+              <p id="history-position" class="field-note" role="status"></p>
+              <button type="button" class="btn compact" id="retry-history-position" hidden>Retry position</button>
+              <p id="history-message" class="message" role="status" hidden></p>
+              <ol id="history-feed" class="history-feed" aria-label="Game events"></ol>
+            </section>
           </div>
           <aside id="room-details" class="panel room-details" aria-label="Room details" hidden>
             <h2>Players</h2>
             <ol id="seats" class="seats"></ol>
             <button type="button" class="btn primary" id="join-room" hidden>Join game</button>
+            <form id="nickname-form" class="form-fields" hidden>
+              <label class="field">Your nickname
+                <input id="nickname" type="text" required autocomplete="off" spellcheck="false" aria-describedby="nickname-hint">
+              </label>
+              <p id="nickname-hint" class="field-note">Public in this room. Use 1–32 characters: letters A–Z or a–z, and spaces.</p>
+              <button type="submit" class="btn" id="save-nickname">Save nickname</button>
+              <p id="nickname-status" class="message" role="status" hidden></p>
+            </form>
             <h2>Rules</h2>
             <div id="room-rules" class="rules"></div>
             <button type="button" class="btn compact rules-download" id="download-room-rules">Download RULES.md</button>

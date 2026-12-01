@@ -38,11 +38,31 @@ export interface RoomSnapshot {
   rules: string;
   players: number;
   occupied: boolean[];
+  /** Public names in seat order; absent in playtests. */
+  nicknames?: (string | null)[];
   seat: number | null;
   phase: 'lobby' | 'playing' | 'finished';
   turn: number;
   revision: number;
   view: BoardView | null;
   moves: Move[];
+  result: string | null;
+}
+
+export interface RoomHistoryEntry {
+  revision: number;
+  actor: number | null;
+  result: string | null;
+  /** Present only for the authenticated seat that made this move. */
+  move?: Pick<Move, 'from' | 'to' | 'label'>;
+}
+
+export interface RoomHistory {
+  entries: RoomHistoryEntry[];
+}
+
+export interface RoomHistoryPosition {
+  view: BoardView;
+  turn: number;
   result: string | null;
 }

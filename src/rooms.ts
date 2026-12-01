@@ -1,9 +1,10 @@
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
-import type { BoardView, RoomSnapshot } from '../shared/protocol.ts';
+import type { BoardView, Move, RoomHistory, RoomHistoryEntry, RoomHistoryPosition, RoomSnapshot } from '../shared/protocol.ts';
 import { db } from './db.ts';
 import { runPlugin } from './engine/runtime.ts';
 
-db.exec(`
+transaction(() => {
+  db.exec(`
   CREATE TABLE IF NOT EXISTS rooms (
     id TEXT PRIMARY KEY NOT NULL,
     variant_id TEXT NOT NULL REFERENCES variants(id),
@@ -17,14 +18,39 @@ db.exec(`
     room_id TEXT NOT NULL REFERENCES rooms(id),
     seat INTEGER NOT NULL CHECK (seat BETWEEN 0 AND 3),
     token_hash TEXT NOT NULL,
+    nickname TEXT,
     PRIMARY KEY (room_id, seat),
     UNIQUE (room_id, token_hash)
   );
-`);
+  CREATE TABLE IF NOT EXISTS room_history (
+    room_id TEXT NOT NULL REFERENCES rooms(id),
+    revision INTEGER NOT NULL CHECK (revision >= 0),
+    state TEXT NOT NULL,
+    turn INTEGER NOT NULL CHECK (turn BETWEEN 0 AND 3),
+    result TEXT,
+    actor INTEGER CHECK (actor BETWEEN 0 AND 3),
+    move TEXT,
+    CHECK ((actor IS NULL) = (move IS NULL)),
+    PRIMARY KEY (room_id, revision)
+  );
+  -- Older servers did not retain moves. Record only the current position of
+  -- rooms that already started, at their actual room revision.
+  INSERT INTO room_history (room_id, revision, state, turn, result)
+  SELECT r.id, r.revision, r.state, r.turn, r.result
+  FROM rooms AS r
+  WHERE NOT EXISTS (SELECT 1 FROM room_history WHERE room_id = r.id)
+    AND (r.result IS NOT NULL OR (SELECT COUNT(*) FROM room_seats WHERE room_id = r.id) = r.players);
+  `);
+  if (!db.prepare('PRAGMA table_info(room_seats)').all().some(column => column.name === 'nickname')) {
+    db.exec('ALTER TABLE room_seats ADD COLUMN nickname TEXT');
+  }
+});
 
 const variantById = db.prepare('SELECT counts, source FROM variants WHERE id = ?');
 const insertRoom = db.prepare('INSERT INTO rooms (id, variant_id, players, state) VALUES (?, ?, ?, ?)');
 const insertSeat = db.prepare('INSERT INTO room_seats (room_id, seat, token_hash) VALUES (?, ?, ?)');
+const renameSeat = db.prepare('UPDATE room_seats SET nickname = ? WHERE room_id = ? AND seat = ?');
+const namedSeats = db.prepare('SELECT seat, nickname FROM room_seats WHERE room_id = ? AND nickname IS NOT NULL');
 const bumpRevision = db.prepare('UPDATE rooms SET revision = revision + 1 WHERE id = ?');
 const roomById = db.prepare(`
   SELECT r.id, v.title, v.rules, r.players, r.turn, r.revision, r.result, caller.seat,
@@ -41,6 +67,21 @@ const applyVersion = db.prepare(`
   UPDATE rooms SET state = ?, turn = ?, result = ?, revision = revision + 1
   WHERE id = ? AND revision = ? AND result IS NULL
 `);
+const savePosition = db.prepare(`
+  INSERT INTO room_history (room_id, revision, state, turn, result, actor, move)
+  SELECT id, revision, state, turn, result, ?, ? FROM rooms WHERE id = ?
+`);
+const historyAfter = db.prepare(`
+  SELECT revision, actor, result, CASE WHEN actor = ? THEN move END AS move
+  FROM room_history WHERE room_id = ? AND revision > ? ORDER BY revision
+`);
+const historyPosition = db.prepare(`
+  SELECT h.state, h.turn, h.result, v.source
+  FROM room_history AS h
+  JOIN rooms AS r ON r.id = h.room_id
+  JOIN variants AS v ON v.id = r.variant_id
+  WHERE h.room_id = ? AND h.revision = ?
+`);
 
 type Room = {
   id: string;
@@ -53,7 +94,6 @@ type Room = {
   seat: number | null;
   occupied_mask: number;
 };
-type Move = { id: string; from: number; to: number; target?: number; label?: string };
 type Projection = { view: BoardView; moves: Move[] };
 type Version = {
   revision: number;
@@ -142,15 +182,20 @@ async function plugin(source: string, method: Parameters<typeof runPlugin>[1], a
   }
 }
 
+async function projectView(source: string, state: unknown, seat: number | null, players: number): Promise<BoardView> {
+  const view: BoardView = await plugin(source, 'view', [state, seat]);
+  if (view.pieces.some(piece => piece.seat >= players)) {
+    throw problem(422, 'This game returned a piece with an invalid seat.');
+  }
+  return view;
+}
+
 function projection(room: Room, version: Version): Promise<Projection> {
   const { seat } = room;
   const cached = version.projections.get(seat);
   if (cached) return cached;
   const pending = (async () => {
-    const view: BoardView = await plugin(version.source, 'view', [version.state, seat]);
-    if (view.pieces.some(piece => piece.seat >= room.players)) {
-      throw problem(422, 'This game returned a piece with an invalid seat.');
-    }
+    const view = await projectView(version.source, version.state, seat, room.players);
     let moves: Move[] = [];
     if (seat !== null && seat === room.turn && room.result === null) {
       moves = await plugin(version.source, 'legalMoves', [version.state, seat]);
@@ -170,9 +215,15 @@ function projection(room: Room, version: Version): Promise<Projection> {
 
 function snapshot(room: Room, projected: Projection | null): RoomSnapshot {
   const { id, title, rules, players, seat, turn, revision, result, occupied_mask } = room;
+  // Names can change without invalidating a gameplay projection.
+  const nicknames = new Array<string | null>(players).fill(null);
+  for (const { seat, nickname } of namedSeats.all(id) as { seat: number; nickname: string }[]) {
+    nicknames[seat] = nickname;
+  }
   return {
     id, title, rules, players,
     occupied: Array.from({ length: players }, (_, index) => Boolean(occupied_mask & (1 << index))),
+    nicknames,
     seat, phase: phase(room), turn, revision, view: projected?.view ?? null, moves: projected?.moves ?? [], result,
   };
 }
@@ -185,6 +236,35 @@ async function getRoom(id: string, hash: string | null) {
     if (version) return snapshot(room, await projection(room, version));
     // Another process advanced the room between the two synchronous SELECTs.
   }
+}
+
+function parseHistoryRevision(value: string | undefined, minimum: number) {
+  const revision = Number(value);
+  if (!Number.isSafeInteger(revision) || revision < minimum || String(revision) !== value) {
+    throw problem(400, 'Invalid room history revision.');
+  }
+  return revision;
+}
+
+function getHistory(id: string, hash: string | null, after?: string[]): RoomHistory {
+  const revision = after === undefined ? -1 : parseHistoryRevision(after.length === 1 ? after[0] : undefined, -1);
+  const { seat } = readRoom(id, hash);
+  const rows = historyAfter.all(seat, id, revision) as (Omit<RoomHistoryEntry, 'move'> & { move: string | null })[];
+  return {
+    entries: rows.map(({ revision, actor, result, move }) =>
+      move === null ? { revision, actor, result } : { revision, actor, result, move: JSON.parse(move) }),
+  };
+}
+
+async function getHistoryPosition(id: string, hash: string | null, value: string): Promise<RoomHistoryPosition> {
+  const revision = parseHistoryRevision(value, 0);
+  const { seat, players } = readRoom(id, hash);
+  const row = historyPosition.get(id, revision) as {
+    state: string; turn: number; result: string | null; source: string;
+  } | undefined;
+  if (!row) throw problem(404, 'Room position not found.');
+  const view = await projectView(row.source, JSON.parse(row.state), seat, players);
+  return { view, turn: row.turn, result: row.result };
 }
 
 function record(body: unknown): Record<string, unknown> {
@@ -223,8 +303,26 @@ function joinRoom(id: string, token: string, hash: string | null) {
     while (room.occupied_mask & (1 << seat)) seat++;
     const credential = reserveSeat(id, seat);
     bumpRevision.run(id);
+    if ((room.occupied_mask | (1 << seat)) === (1 << room.players) - 1) {
+      savePosition.run(null, null, id);
+    }
     return { token: credential };
   });
+}
+
+function setNickname(id: string, body: unknown, hash: string | null) {
+  const { seat } = readRoom(id, hash);
+  if (seat === null) throw problem(403, 'You are not seated in this room.');
+  const { nickname: raw } = record(body);
+  if (typeof raw !== 'string' || /[^A-Za-z ]/.test(raw)) {
+    throw problem(400, 'Nicknames must use only ASCII letters and spaces.');
+  }
+  const nickname = raw.trim();
+  if (!nickname.length || nickname.length > 32) {
+    throw problem(400, 'Enter a nickname between 1 and 32 characters.');
+  }
+  renameSeat.run(nickname, id, seat);
+  return { nickname };
 }
 
 async function moveInRoom(id: string, body: unknown, hash: string | null) {
@@ -260,8 +358,13 @@ async function moveInRoom(id: string, body: unknown, hash: string | null) {
     // Prepare the response before committing so a plugin view error cannot turn a
     // committed move into a reported failure. The write still checks the exact revision.
     const projected = await projection(next, nextVersion);
-    const { changes } = applyVersion.run(JSON.stringify(nextVersion.state), next.turn, next.result, id, revision);
-    if (changes !== 1) throw staleMove();
+    const state = JSON.stringify(nextVersion.state);
+    const details = JSON.stringify({ from: move.from, to: move.to, label: move.label });
+    transaction(() => {
+      const { changes } = applyVersion.run(state, next.turn, next.result, id, revision);
+      if (changes !== 1) throw staleMove();
+      savePosition.run(room.seat, details, id);
+    });
     cacheVersion(id, nextVersion);
     return snapshot(next, projected);
   } finally {
@@ -269,15 +372,20 @@ async function moveInRoom(id: string, body: unknown, hash: string | null) {
   }
 }
 
-export async function roomRequest(method: string, segments: string[], body: unknown, token: string) {
+export async function roomRequest(method: string, segments: string[], body: unknown, token: string, after?: string[]) {
   if (method === 'POST' && segments.length === 0) return createRoom(body);
-  const [id, action] = segments;
+  const [id, action, revision] = segments;
   if (!id || id.length > 128) throw problem(404, 'Room route not found.');
   const hash = callerHash(token);
   if (method === 'GET' && segments.length === 1) return getRoom(id, hash);
+  if (method === 'GET' && action === 'history') {
+    if (segments.length === 2) return getHistory(id, hash, after);
+    if (segments.length === 3 && revision !== undefined) return getHistoryPosition(id, hash, revision);
+  }
   if (method === 'POST' && segments.length === 2) {
     if (action === 'join') return joinRoom(id, token, hash);
     if (action === 'move') return moveInRoom(id, body, hash);
+    if (action === 'nickname') return setNickname(id, body, hash);
   }
   throw problem(404, 'Room route not found.');
 }

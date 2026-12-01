@@ -132,10 +132,16 @@ app.post('/api/rooms', ...jsonRequest, async c =>
   c.json(await roomRequest('POST', [], await jsonBody(c), bearerToken(c)), 200, jsonHeaders));
 app.get('/api/rooms/:id', async c =>
   c.json(await roomRequest('GET', [c.req.param('id')], {}, bearerToken(c)), 200, jsonHeaders));
+app.get('/api/rooms/:id/history', async c =>
+  c.json(await roomRequest('GET', [c.req.param('id'), 'history'], {}, bearerToken(c), c.req.queries('after')), 200, jsonHeaders));
+app.get('/api/rooms/:id/history/:revision', async c =>
+  c.json(await roomRequest('GET', [c.req.param('id'), 'history', c.req.param('revision')], {}, bearerToken(c)), 200, jsonHeaders));
 app.post('/api/rooms/:id/join', ...jsonRequest, async c =>
   c.json(await roomRequest('POST', [c.req.param('id'), 'join'], await jsonBody(c), bearerToken(c)), 200, jsonHeaders));
 app.post('/api/rooms/:id/move', ...jsonRequest, async c =>
   c.json(await roomRequest('POST', [c.req.param('id'), 'move'], await jsonBody(c), bearerToken(c)), 200, jsonHeaders));
+app.post('/api/rooms/:id/nickname', ...jsonRequest, async c =>
+  c.json(await roomRequest('POST', [c.req.param('id'), 'nickname'], await jsonBody(c), bearerToken(c)), 200, jsonHeaders));
 
 app.get('*', async c => {
   if (c.req.path.startsWith('/api/')) return c.notFound();
