@@ -13,6 +13,8 @@ to `applyMove`. The client displays the board and available moves but does not
 implement rules. The plug-in owns movement, blocking, captures, special
 effects, pass/skip-turn rules, and victory conditions.
 
+Write `RULES.md` alongside `game.js` for the people playing. Start with the game's premise and objective, then explain the setup for each supported player count, the pieces and their movement, a turn (including any secondary choices), and how the game ends. Use headings and short lists. Keep implementation details out. For a revision, read both files first and update the rulebook to match the changed behavior before submitting the pair.
+
 ## Required functions
 
 | Function | Parameters | Return |

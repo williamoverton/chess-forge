@@ -5,10 +5,13 @@ export interface VariantView {
   counts: number[];
 }
 
-export type GenerationView =
+export type DraftView = Omit<VariantView, 'id'> & { revision: number; publishedId: string | null };
+
+export type GenerationView = (
   | { status: 'running' }
-  | { status: 'done'; variantId: string }
-  | { status: 'failed'; error?: string | null };
+  | { status: 'done'; variantId: string | null }
+  | { status: 'failed'; error?: string | null }
+) & { draft?: DraftView; runId: string | null };
 
 export type Cell = number;
 

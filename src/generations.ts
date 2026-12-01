@@ -1,40 +1,258 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import type { StatementSync } from 'node:sqlite';
 import { db } from './db.ts';
-import { generate } from './agent/generate.ts';
+import { generate, GenerationFailure, type GenerationAttempt } from './agent/generate.ts';
+import { RunFeed, type FeedEvent } from './feed.ts';
 
 export function problem(status: number, message: string) { return Object.assign(new Error(message), { status }); }
-let busy = false;
+
+type Status = 'running' | 'done' | 'failed';
+type DraftRow = { title: string | null; rules: string | null; counts: string | null; revision: number };
+type GenerationRow = { revision: number; status: Status; variantId: string | null };
+type Brief = Parameters<typeof generate>[0];
+type Run = { attemptId: string; feed: RunFeed; storageError?: string };
+type LogFields = Record<string, string | number | boolean>;
+const recentRuns = new Map<string, Run>();
+const MAX_RECENT_RUNS = 16;
+const AGENT_BUSY = 'The creation agent is working on another game. Try again when it finishes.';
+
+const readStatus = db.prepare(`
+  SELECT revision, status, variant_id AS variantId, error, title, rules, counts, attempt_id AS attemptId
+  FROM generations WHERE id=? AND token_hash=?
+`);
+const readGeneration = db.prepare(`
+  SELECT revision, status, variant_id AS variantId FROM generations WHERE id=? AND token_hash=?
+`);
+const readFeed = db.prepare(`
+  SELECT status, attempt_id AS attemptId, feed, feed_seq AS feedSeq FROM generations WHERE id=? AND token_hash=?
+`);
+const readDraft = db.prepare(`
+  SELECT revision, title, rules, counts, source FROM generations WHERE id=? AND token_hash=?
+`);
+const start = db.prepare(`
+  INSERT INTO generations(id, status, token_hash, attempt_id)
+  SELECT ?, 'running', ?, ? WHERE NOT EXISTS (SELECT 1 FROM generations WHERE status='running')
+`);
+// Reserve a sequence number at each edit boundary, even if the new attempt has emitted nothing yet.
+const beginEdit = db.prepare(`
+  UPDATE generations SET status='running', error=NULL, attempt_id=?, feed='[]', feed_seq=feed_seq+1
+  WHERE id=? AND revision=? AND NOT EXISTS (SELECT 1 FROM generations WHERE status='running')
+  RETURNING continuation_id AS priorAttemptId, feed_seq AS feedSeq
+`);
+const finish = db.prepare(`
+  UPDATE generations SET status='done', error=NULL, revision=revision+1, variant_id=NULL,
+    title=?, rules=?, counts=?, source=?, prompt=?, continuation_id=attempt_id
+  WHERE id=? AND revision=? AND attempt_id=? AND status='running'
+`);
+const fail = db.prepare(`
+  UPDATE generations SET status='failed', error=? WHERE id=? AND revision=? AND attempt_id=? AND status='running'
+`);
+const saveFeed = db.prepare(`
+  UPDATE generations SET feed=?, feed_seq=? WHERE id=? AND revision=? AND attempt_id=? AND status='running'
+`);
+const insertVariant = db.prepare(`
+  INSERT INTO variants(id, title, rules, counts, source, prompt)
+  SELECT ?, title, rules, counts, source, prompt FROM generations WHERE id=? AND revision=?
+`);
+const markPublished = db.prepare(`
+  UPDATE generations SET variant_id=?
+  WHERE id=? AND revision=? AND variant_id IS NULL AND status<>'running'
+`);
+
+function digest(token: string) {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+function owned<T>(statement: StatementSync, id: string, token: string): T {
+  const row = typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token)
+    ? statement.get(id, digest(token))
+    : undefined;
+  if (!row) throw problem(404, 'Generation not found.');
+  return row as T;
+}
+
+function draftOf({ title, rules, counts, revision }: DraftRow) {
+  if (title === null || rules === null || counts === null) return undefined;
+  return { title, rules, counts: JSON.parse(counts) as number[], revision };
+}
+
+function requireRevision(current: number, requested: unknown) {
+  if (typeof requested !== 'number' || !Number.isSafeInteger(requested) || requested < 1)
+    throw problem(400, 'Provide a valid draft revision.');
+  if (requested !== current) throw problem(409, 'Draft revision is no longer current or not ready. Refresh and try again.');
+}
+
+function validPrompt(prompt: unknown): prompt is string {
+  return typeof prompt === 'string' && !!prompt.trim() && prompt.length <= 8000;
+}
+
+function requireAgent() {
+  if (!process.env.OPENROUTER_API_KEY)
+    throw problem(503, 'Generation is unavailable: the server needs an OpenRouter key.');
+}
+
+function sqliteFields(err: unknown): LogFields {
+  const fields: LogFields = {};
+  if (err && typeof err === 'object') {
+    if ('code' in err && typeof err.code === 'string' && /^ERR_SQLITE_[A-Z_]{1,48}$/.test(err.code)) fields.nodeCode = err.code;
+    if ('errcode' in err && typeof err.errcode === 'number' && Number.isSafeInteger(err.errcode)) fields.sqliteCode = err.errcode;
+  }
+  return fields;
+}
+
+function runGeneration(attempt: GenerationAttempt, brief: Brief, feedSeq: number) {
+  const { generationId: id, attemptId, baseRevision: revision } = attempt;
+  const operation = revision === 0 ? 'create' : 'edit';
+  const log = (event: string, fields: LogFields = {}) => {
+    console.error(JSON.stringify({ ...fields, timestamp: new Date().toISOString(), event, generationId: id, attemptId, operation, revision }));
+  };
+  const feed = new RunFeed(attemptId, feedSeq, [], false, (events, seq) => {
+    try {
+      return Boolean(saveFeed.run(JSON.stringify(events), seq, id, revision, attemptId).changes);
+    } catch (err) {
+      log('generation_feed_save_failed', sqliteFields(err));
+      return false;
+    }
+  });
+  const run: Run = { attemptId, feed };
+  recentRuns.delete(id);
+  recentRuns.set(id, run);
+  if (recentRuns.size > MAX_RECENT_RUNS) recentRuns.delete(recentRuns.keys().next().value!);
+
+  const storageError = `The server could not save the draft. Contact the server operator with reference ${id}.`;
+  const recordFailure = (message: string) => {
+    try {
+      if (!fail.run(message, id, revision, attemptId).changes) log('generation_failure_discarded', { reason: 'state_changed' });
+    } catch (err) {
+      run.storageError = storageError;
+      log('generation_failure_save_failed', sqliteFields(err));
+    }
+  };
+
+  void (async () => {
+    log('generation_started');
+    let created;
+    try {
+      created = await generate(brief, event => feed.add(event), log, attempt);
+    } catch (err) {
+      feed.flush();
+      if (err instanceof GenerationFailure) {
+        log('generation_failed', { ...err.details, code: err.code });
+        recordFailure(err.userMessage);
+      } else {
+        log('generation_failed', { code: 'unexpected_failure' });
+        recordFailure(`Draft generation failed unexpectedly. Contact the server operator with reference ${id}.`);
+      }
+      feed.end();
+      return;
+    }
+
+    feed.flush();
+    try {
+      const { title, rules, source } = created;
+      const saved = finish.run(brief.title || title, rules, JSON.stringify(brief.counts), source, brief.prompt, id, revision, attemptId).changes;
+      if (saved) log('generation_draft_saved', { draftRevision: revision + 1 });
+      else log('generation_draft_discarded', { reason: 'state_changed' });
+    } catch (err) {
+      log('generation_draft_save_failed', sqliteFields(err));
+      recordFailure(storageError);
+    } finally {
+      feed.end();
+    }
+  })();
+}
+
 export function startGeneration(body: Record<string, unknown>) {
   const { prompt, counts, title = '' } = body;
-  if (typeof title !== 'string' || title.trim().length > 120 || typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000 || !Array.isArray(counts) || !counts.length || counts.length > 3 || !counts.every(n => [2,3,4].includes(n)) || new Set(counts).size !== counts.length) throw problem(400,'Enter a prompt and select one or more player counts (2–4).');
-  if (!process.env.OPENROUTER_API_KEY) throw problem(503,'Generation is unavailable: the server needs an OpenRouter key.');
-  // One authoring session in memory at once; no IP/account quotas or timers.
-  if (busy) throw problem(503,'The creation agent is working on another game. Try again when it finishes.');
+  if (typeof title !== 'string' || title.trim().length > 120 || !validPrompt(prompt) ||
+      !Array.isArray(counts) || !counts.length || counts.length > 3 ||
+      !counts.every(n => [2, 3, 4].includes(n)) || new Set(counts).size !== counts.length)
+    throw problem(400, 'Enter a prompt and select one or more player counts (2–4).');
+  requireAgent();
   const id = randomUUID();
-  db.prepare("INSERT INTO generations(id,status) VALUES(?,'running')").run(id);
-  busy = true;
-  void (async () => {
-    try {
-      const created = await generate({ title: title.trim(), prompt: prompt.trim(), counts });
-      const variantId = randomUUID();
-      db.exec('BEGIN');
-      try {
-        db.prepare('INSERT INTO variants(id,title,rules,counts,source,prompt) VALUES(?,?,?,?,?,?)').run(variantId,title.trim() || created.title,created.rules,JSON.stringify(counts),created.source,prompt.trim());
-        db.prepare("UPDATE generations SET status='done',variant_id=? WHERE id=?").run(variantId,id);
-        db.exec('COMMIT');
-      } catch (err) { db.exec('ROLLBACK'); throw err; }
-    } catch (err) {
-      console.error('Generation failed:', id, err instanceof Error ? err.name : 'unknown error');
-      db.prepare("UPDATE generations SET status='failed',error=? WHERE id=?").run('The agent could not publish a validated game. Check the key budget or try a different prompt.',id);
-    } finally { busy = false; }
-  })();
-  return { id };
+  const token = randomBytes(32).toString('base64url');
+  const attemptId = randomUUID();
+  if (!start.run(id, digest(token), attemptId).changes) throw problem(503, AGENT_BUSY);
+  runGeneration({ generationId: id, attemptId, baseRevision: 0 }, { title: title.trim(), prompt: prompt.trim(), counts }, 0);
+  return { id, token, runId: attemptId };
 }
-export function generationStatus(id:string) {
-  const row = db.prepare('SELECT status,variant_id AS variantId,error FROM generations WHERE id=?').get(id);
-  if (!row) throw problem(404,'Generation not found.');
-  return row;
+
+export function generationStatus(id: string, token: string) {
+  const row = owned<GenerationRow & DraftRow & {
+    error: string | null; attemptId: string | null;
+  }>(readStatus, id, token);
+  const { status, variantId, error } = row;
+  const draft = draftOf(row);
+  const cached = recentRuns.get(id);
+  const run = cached?.attemptId === row.attemptId ? cached : undefined;
+  // A read-only or full database can still authenticate and return the last saved draft.
+  const storageError = status === 'running' ? run?.storageError : undefined;
+  return {
+    status: storageError ? 'failed' : status, variantId, error: storageError ?? error,
+    runId: row.attemptId,
+    ...(draft && { draft: { ...draft, publishedId: variantId } }),
+  };
+}
+
+export function generationEvents(id: string, token: string, lastEventId: string | undefined) {
+  const row = owned<{ status: Status; attemptId: string | null; feed: string; feedSeq: number }>(readFeed, id, token);
+  const cached = recentRuns.get(id);
+  const feed = cached && cached.attemptId === row.attemptId ? cached.feed
+    : new RunFeed(row.attemptId, row.feedSeq, JSON.parse(row.feed) as FeedEvent[], row.status !== 'running');
+  return feed.stream(lastEventId);
+}
+
+export function draftForTest(id: string, token: string, revision: unknown) {
+  const row = owned<DraftRow & { source: string | null }>(readDraft, id, token);
+  requireRevision(row.revision, revision);
+  const draft = draftOf(row);
+  if (!draft || row.source === null) throw problem(409, 'Draft is not ready.');
+  return { ...draft, source: row.source };
+}
+
+export function editGeneration(id: string, token: string, body: Record<string, unknown>) {
+  const { revision, counts, title, rules, source } = draftForTest(id, token, body.revision);
+  if (!validPrompt(body.prompt)) throw problem(400, 'Enter revision instructions of at most 8,000 characters.');
+  requireAgent();
+  const attemptId = randomUUID();
+  const claimed = beginEdit.get(attemptId, id, revision) as { priorAttemptId: string | null; feedSeq: number } | undefined;
+  if (!claimed) {
+    requireRevision(owned<GenerationRow>(readGeneration, id, token).revision, revision);
+    throw problem(503, AGENT_BUSY);
+  }
+  runGeneration({
+    generationId: id, attemptId, baseRevision: revision,
+    ...(claimed.priorAttemptId !== null && { priorAttemptId: claimed.priorAttemptId }),
+  }, { title: '', counts, prompt: body.prompt.trim(), existing: { title, rules, source } }, claimed.feedSeq);
+  return { id, runId: attemptId };
+}
+
+export function publishGeneration(id: string, token: string, body: Record<string, unknown>) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const row = owned<GenerationRow>(readGeneration, id, token);
+    requireRevision(row.revision, body.revision);
+    let variantId = row.variantId;
+    if (variantId === null) {
+      if (row.status === 'running') throw problem(409, 'Wait for the edit to finish before publishing.');
+      variantId = randomUUID();
+      insertVariant.run(variantId, id, row.revision);
+      if (!markPublished.run(variantId, id, row.revision).changes)
+        throw problem(409, 'Draft changed. Refresh and try again.');
+    }
+    db.exec('COMMIT');
+    return { variantId };
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 }
 export function gallery() {
   return db.prepare('SELECT id,title,rules,counts FROM variants ORDER BY rowid DESC').all().map(row => ({...row,counts:JSON.parse(String(row.counts))}));
+}
+
+export function publishedRulebook(id: string): string {
+  const row = db.prepare('SELECT rules FROM variants WHERE id=?').get(id);
+  if (!row) throw problem(404, 'Variant not found.');
+  return String(row.rules);
 }

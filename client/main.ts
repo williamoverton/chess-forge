@@ -1,11 +1,33 @@
 import type { BoardView, Cell, GenerationView, Move, RoomSnapshot, VariantView } from '../shared/protocol.ts';
+import { downloadRules, renderRules } from './rules.ts';
+import { openDraftFeed, type DraftFeed } from './feed.ts';
+import { clearEnding, showEnding } from './endgame.ts';
 
 function el<T extends HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
 }
 
 const home = el('home');
+const variantPanel = el('variant');
+const variantHeading = el('variant-heading');
+const variantDetails = el('variant-details');
+const variantStatus = el('variant-status');
+const variantRoomStatus = el('variant-room-status');
+const variantPlayers = el<HTMLSelectElement>('variant-players');
+const createVariantRoom = el<HTMLButtonElement>('create-variant-room-button');
+const reloadVariant = el<HTMLButtonElement>('reload-variant');
 const roomPanel = el('room');
+const draftPanel = el('draft');
+const boardArea = el('board-area');
+const resumeDraft = el<HTMLButtonElement>('resume-draft');
+const refreshDraftButton = el<HTMLButtonElement>('refresh-draft');
+const editDraftForm = el<HTMLFormElement>('edit-draft-form');
+const editDraftFields = el<HTMLFieldSetElement>('edit-draft-fields');
+const editDraftPrompt = el<HTMLTextAreaElement>('edit-draft-prompt');
+const publishDraft = el<HTMLButtonElement>('publish-draft');
+const testCount = el<HTMLSelectElement>('test-count');
+const resetTest = el<HTMLButtonElement>('reset-test');
+const endingRestartTest = el<HTMLButtonElement>('ending-restart-test');
 const variants = el<HTMLUListElement>('variants');
 const reloadGallery = el<HTMLButtonElement>('reload-gallery');
 const generationForm = el<HTMLFormElement>('generation-form');
@@ -18,7 +40,8 @@ const cancelButton = el<HTMLButtonElement>('cancel-move');
 const choices = el('move-choices');
 
 class ApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  readonly status: number;
+  constructor(message: string, status: number) { super(message); this.status = status; }
 }
 
 async function api<T>(url: string, options: { body?: object; token?: string; signal?: AbortSignal } = {}): Promise<T> {
@@ -54,10 +77,6 @@ function button(text: string, primary = false) {
   return node;
 }
 
-function wait(ms: number) {
-  return new Promise<void>(resolve => setTimeout(resolve, ms));
-}
-
 function tokenKey(id: string) { return `variant-forge:room:${id}`; }
 const tabTokens = new Map<string, string>();
 function rememberToken(id: string, token: string) {
@@ -80,79 +99,144 @@ interface RoomSession {
   timer?: number;
 }
 
+interface DraftSession {
+  id: string;
+  token?: string;
+  controller: AbortController;
+  feed?: DraftFeed;
+  state: GenerationView | null;
+  snapshot: RoomSnapshot | null;
+  busy: boolean;
+  retry: boolean;
+  autoTest: boolean;
+  pendingEditRevision?: number;
+  syncError: string;
+  actionError: string;
+  testError: string;
+  timer?: number;
+}
+
+const draftTokenKey = (id: string) => `variant-forge:draft:${id}`;
+const recentDraftKey = 'variant-forge:recent-draft';
+const draftTokens = new Map<string, string>();
+let recentDraft: string | null = null;
+try { recentDraft = localStorage.getItem(recentDraftKey); } catch { /* Optional persistence. */ }
+
+function draftToken(id: string) {
+  try { return localStorage.getItem(draftTokenKey(id)) ?? draftTokens.get(id); } catch { return draftTokens.get(id); }
+}
+
+function rememberDraft(id: string, token: string) {
+  draftTokens.set(id, token);
+  recentDraft = id;
+  try {
+    localStorage.setItem(draftTokenKey(id), token);
+    localStorage.setItem(recentDraftKey, id);
+  } catch { /* The current tab still has the token. */ }
+  updateResumeDraft();
+}
+
+function updateResumeDraft() {
+  resumeDraft.hidden = !recentDraft || !draftToken(recentDraft);
+}
+
 let room: RoomSession | null = null;
+let draft: DraftSession | null = null;
+let selectedVariant: { id: string } | null = null;
 let creatingRoom = false;
 let galleryRequest = 0;
+let gallery = new Map<string, VariantView>();
+let galleryLoading = true;
+let galleryError: string | null = null;
 
-async function loadGallery(reveal?: string) {
+function renderVariant() {
+  if (!selectedVariant) return;
+  const variant = gallery.get(selectedVariant.id);
+  if (!variant) {
+    variantHeading.textContent = 'Variant details';
+    variantDetails.hidden = true;
+    reloadVariant.hidden = galleryError === null;
+    const text = galleryLoading ? 'Loading variant…' : galleryError ?? 'Variant not found.';
+    message(variantStatus, text, !galleryLoading);
+    return;
+  }
+  if (!variantDetails.hidden) return;
+  variantHeading.textContent = variant.title;
+  variantPlayers.replaceChildren(...variant.counts.map(count => new Option(String(count), String(count))));
+  renderRules(el('variant-rulebook'), variant.rules);
+  el<HTMLAnchorElement>('download-variant-rules').href = `/api/variants/${encodeURIComponent(variant.id)}/RULES.md`;
+  createVariantRoom.disabled = creatingRoom;
+  reloadVariant.hidden = true;
+  message(variantStatus, '');
+  variantDetails.hidden = false;
+}
+
+async function loadGallery() {
   const request = ++galleryRequest;
   const status = el('gallery-status');
   message(status, 'Loading variants…');
   reloadGallery.hidden = true;
+  galleryLoading = true;
+  galleryError = null;
+  renderVariant();
   try {
     const list = await api<VariantView[]>('/api/variants');
     if (request !== galleryRequest) return;
+    galleryLoading = false;
+    gallery = new Map(list.map(variant => [variant.id, variant]));
     const rows = document.createDocumentFragment();
-    let newTitle: HTMLElement | undefined;
     for (const variant of list) {
       const row = document.createElement('li');
       row.className = 'variant';
-      const title = document.createElement('h3');
+      const title = document.createElement('a');
+      title.className = 'text-link';
+      title.href = routeHash('variant', variant.id);
       title.textContent = variant.title;
-      if (variant.id === reveal) {
-        title.tabIndex = -1;
-        newTitle = title;
-      }
-      const rules = document.createElement('p');
-      rules.className = 'rules';
-      rules.textContent = variant.rules;
-      const controls = document.createElement('div');
-      controls.className = 'variant-controls';
-      const label = document.createElement('label');
-      label.className = 'field';
-      label.textContent = 'Players';
-      const counts = document.createElement('select');
-      for (const count of variant.counts) counts.add(new Option(String(count), String(count)));
-      label.append(counts);
-      const create = button('Create room');
-      create.setAttribute('aria-label', `Create room for ${variant.title}`);
-      const status = document.createElement('p');
-      status.className = 'message variant-error';
-      status.setAttribute('role', 'status');
-      status.hidden = true;
-      create.addEventListener('click', async () => {
-        if (creatingRoom) return;
-        creatingRoom = true;
-        create.disabled = true;
-        message(status, 'Creating room…');
-        try {
-          const response = await api<{ id: string; token: string }>('/api/rooms', {
-            body: { variantId: variant.id, players: Number(counts.value) },
-          });
-          rememberToken(response.id, response.token);
-          message(status, '');
-          navigate(response.id);
-        } catch (error) {
-          message(status, errorText(error), true);
-        } finally {
-          creatingRoom = false;
-          create.disabled = false;
-        }
+      title.addEventListener('click', event => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        navigate(variant.id, 'variant');
       });
-      controls.append(label, create);
-      row.append(title, rules, controls, status);
+      row.append(title);
       rows.append(row);
     }
     variants.replaceChildren(rows);
-    message(status, list.length ? '' : 'No variants yet. Generate one to start a room.');
-    if (!room && reveal && generationForm.contains(document.activeElement)) newTitle?.focus();
+    message(status, list.length ? '' : 'No variants yet. Publish a draft to add one.');
+    renderVariant();
   } catch (error) {
     if (request !== galleryRequest) return;
-    message(status, errorText(error), true);
+    galleryLoading = false;
+    galleryError = errorText(error);
+    message(status, galleryError, true);
     reloadGallery.hidden = false;
+    renderVariant();
   }
 }
 reloadGallery.addEventListener('click', () => void loadGallery());
+reloadVariant.addEventListener('click', () => {
+  variantHeading.focus();
+  void loadGallery();
+});
+el('create-variant-room').addEventListener('submit', async event => {
+  event.preventDefault();
+  const selection = selectedVariant;
+  if (!selection || variantDetails.hidden || creatingRoom) return;
+  creatingRoom = true;
+  createVariantRoom.disabled = true;
+  message(variantRoomStatus, 'Creating room…');
+  try {
+    const response = await api<{ id: string; token: string }>('/api/rooms', {
+      body: { variantId: selection.id, players: Number(variantPlayers.value) },
+    });
+    rememberToken(response.id, response.token);
+    if (selectedVariant === selection) navigate(response.id);
+  } catch (error) {
+    if (selectedVariant === selection) message(variantRoomStatus, errorText(error), true);
+  } finally {
+    creatingRoom = false;
+    createVariantRoom.disabled = false;
+  }
+});
 
 generationForm.addEventListener('submit', async event => {
   event.preventDefault();
@@ -167,34 +251,239 @@ generationForm.addEventListener('submit', async event => {
     return;
   }
   generationFields.disabled = true;
-  message(status, 'Generating and validating your variant…');
+  message(status, 'Starting your draft…');
   try {
-    const { id } = await api<{ id: string }>('/api/generations', { body: { title, prompt, counts } });
-    let state: GenerationView;
-    for (;;) {
-      await wait(1_500);
-      try {
-        state = await api<GenerationView>(`/api/generations/${encodeURIComponent(id)}`);
-      } catch (error) {
-        if (error instanceof ApiError && error.status < 500) throw error;
-        message(status, 'Could not check generation progress. Reconnecting…');
-        continue;
-      }
-      if (state.status !== 'running') break;
-      message(status, 'Generating and validating your variant…');
-    }
-    if (state.status === 'failed') {
-      message(status, state.error || 'The variant could not be generated.', true);
-    } else {
-      generationForm.reset();
-      message(status, 'Variant added to the library.');
-      await loadGallery(state.variantId);
-    }
+    const { id, token } = await api<{ id: string; token: string }>('/api/generations', { body: { title, prompt, counts } });
+    rememberDraft(id, token);
+    message(status, '');
+    if (!room && !draft) navigate(id, 'draft');
   } catch (error) {
     message(status, errorText(error), true);
   } finally {
     generationFields.disabled = false;
   }
+});
+
+const draftUrl = (session: DraftSession) => `/api/generations/${encodeURIComponent(session.id)}`;
+const activeSnapshot = () => room?.snapshot ?? draft?.snapshot;
+
+function renderDraft(session: DraftSession) {
+  const state = session.state;
+  const info = state?.draft;
+  const blocked = session.busy || !!session.syncError || state?.status === 'running';
+  const title = el('draft-title');
+  const name = info?.title ?? 'Variant draft';
+  if (title.textContent !== name) title.textContent = name;
+  message(el('draft-phase'), session.syncError ? 'Draft could not be refreshed'
+    : state?.status === 'running' ? (info ? 'Applying and validating changes…' : 'Generating and validating your draft…')
+      : state?.status === 'failed' ? (info ? 'Changes failed. The last valid version is still available.' : 'Draft generation failed')
+        : info?.publishedId ? 'This version is public.'
+          : info ? 'Review the rules and play every seat before you publish.' : 'Opening draft…');
+  message(el('draft-identity'), info ? `${info.publishedId ? 'Published' : 'Private'} · v${info.revision}` : '');
+  message(el('draft-message'), session.syncError || session.actionError ||
+    (state?.status === 'failed' ? state.error || 'The variant could not be validated.' : ''), true);
+  refreshDraftButton.hidden = !session.syncError || !session.token;
+  refreshDraftButton.disabled = session.busy;
+  el('draft-layout').hidden = !info;
+  if (!info) return;
+  renderRules(el('draft-rules'), info.rules);
+  editDraftFields.disabled = blocked;
+  publishDraft.hidden = !!info.publishedId;
+  publishDraft.disabled = blocked;
+  el('published-library').hidden = !info.publishedId;
+  el('publish-note').textContent = info.publishedId ? 'This version is in the public library. Further edits create a new draft version.'
+    : 'Publishing adds this version to the public variant library.';
+  testCount.disabled = blocked;
+  resetTest.disabled = blocked;
+  endingRestartTest.disabled = blocked;
+  resetTest.textContent = session.snapshot ? 'Restart test' : 'Start test';
+  const snapshot = session.snapshot;
+  message(el('test-phase'), snapshot?.phase === 'playing' ? `Player ${snapshot.turn + 1} to move · You play every seat`
+    : snapshot?.phase === 'finished' ? '' : 'Play every seat on this device.');
+  message(el('test-message'), session.testError, true);
+  boardStage.hidden = !snapshot?.view;
+  el('board-empty').hidden = !!snapshot?.view;
+  if (snapshot?.view) paintSelection();
+  else el('board-placeholder').textContent = snapshot?.phase === 'finished' ? 'Final board unavailable.'
+    : session.busy ? 'Preparing the test board…' : 'Start a test to open the board.';
+}
+
+function clearDraftTest(session: DraftSession) {
+  session.snapshot = null;
+  clearEnding();
+  resetSelection();
+  keyboardCell = 0;
+  boardStage.hidden = true;
+}
+
+async function readDraft(session: DraftSession) {
+  const { token, controller } = session;
+  if (!token) {
+    session.syncError = 'This draft can only be opened in a browser with its private access token.';
+    return;
+  }
+  try {
+    const state = await api<GenerationView>(draftUrl(session), { token, signal: controller.signal });
+    if (draft !== session) return;
+    const before = session.state?.draft;
+    if (state.draft && state.draft.revision !== before?.revision) {
+      const selected = Number(testCount.value);
+      testCount.replaceChildren(...state.draft.counts.map(count => new Option(String(count), String(count))));
+      if (state.draft.counts.includes(selected)) testCount.value = String(selected);
+      clearDraftTest(session);
+      session.testError = '';
+      session.autoTest = true;
+    } else if (!state.draft) {
+      clearDraftTest(session);
+      session.autoTest = false;
+    }
+    if (session.pendingEditRevision !== undefined && state.status !== 'running') {
+      if (state.status === 'done' && state.draft && state.draft.revision !== session.pendingEditRevision) {
+        editDraftPrompt.value = '';
+      }
+      session.pendingEditRevision = undefined;
+    }
+    session.state = state;
+    session.feed?.follow(state.runId);
+    session.syncError = '';
+    session.retry = false;
+  } catch (error) {
+    if (draft !== session) return;
+    session.syncError = errorText(error);
+    session.retry = !(error instanceof ApiError) || error.status >= 500;
+    if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+      session.state = null;
+      clearDraftTest(session);
+    }
+  }
+}
+
+function settleDraft(session: DraftSession) {
+  session.busy = false;
+  renderDraft(session);
+  if (session.retry || (!session.syncError && session.state?.status === 'running')) {
+    session.timer = window.setTimeout(() => void refreshDraft(session), 1_500);
+  } else if (!session.syncError && session.autoTest) {
+    session.autoTest = false;
+    startDraftTest(session);
+  }
+}
+
+async function refreshDraft(session: DraftSession) {
+  if (draft !== session || session.busy) return;
+  clearTimeout(session.timer);
+  session.busy = true;
+  renderDraft(session);
+  await readDraft(session);
+  if (draft === session) settleDraft(session);
+}
+
+async function draftAction(session: DraftSession, channel: 'actionError' | 'testError', action: () => Promise<void>) {
+  if (draft !== session || session.busy || session.syncError || session.state?.status === 'running') return;
+  clearTimeout(session.timer);
+  session.busy = true;
+  session[channel] = '';
+  resetSelection();
+  renderDraft(session);
+  try {
+    await action();
+  } catch (error) {
+    if (draft !== session) return;
+    const conflict = error instanceof ApiError && error.status === 409;
+    const ambiguous = !(error instanceof ApiError) || error.status >= 500;
+    session[channel] = errorText(error);
+    if (channel === 'testError' && (conflict || ambiguous)) {
+      clearDraftTest(session);
+      session.testError = `${session.testError} Start a new test to continue.`;
+    }
+    if (conflict || (ambiguous && channel === 'actionError')) await readDraft(session);
+    if (draft === session && conflict && channel === 'actionError' && !session.syncError) {
+      session.actionError = `${session.actionError} Review the refreshed draft and try again.`;
+    }
+  } finally {
+    if (draft === session) settleDraft(session);
+  }
+}
+
+function startDraftTest(session: DraftSession) {
+  void draftAction(session, 'testError', async () => {
+    clearDraftTest(session);
+    renderDraft(session);
+    await submitDraftTest(session, Number(testCount.value));
+  });
+}
+
+async function submitDraftTest(session: DraftSession, players: number, move?: Move) {
+  const revision = session.state?.draft?.revision;
+  if (revision === undefined) return;
+  const body = move
+    ? { revision, players, action: 'move', id: move.id, testRevision: session.snapshot!.revision }
+    : { revision, players, action: 'start' };
+  const snapshot = await api<RoomSnapshot>(`${draftUrl(session)}/test`, {
+    body, token: session.token, signal: session.controller.signal,
+  });
+  if (draft !== session) return;
+  session.snapshot = snapshot;
+  renderDraft(session);
+  if (snapshot.view) renderBoard(snapshot.view, snapshot.phase === 'finished');
+  if (snapshot.phase === 'finished') showEnding('test', snapshot.result);
+}
+
+refreshDraftButton.addEventListener('click', () => { if (draft) void refreshDraft(draft); });
+resumeDraft.addEventListener('click', () => { if (recentDraft) navigate(recentDraft, 'draft'); });
+const restartTest = () => { if (draft) startDraftTest(draft); };
+resetTest.addEventListener('click', restartTest);
+endingRestartTest.addEventListener('click', () => {
+  el('test-title').focus();
+  restartTest();
+});
+testCount.addEventListener('change', restartTest);
+el('download-draft-rules').addEventListener('click', () => {
+  const info = draft?.state?.draft;
+  if (info) downloadRules(info.rules);
+});
+el('download-room-rules').addEventListener('click', () => {
+  if (room?.snapshot) downloadRules(room.snapshot.rules);
+});
+
+editDraftForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const session = draft;
+  const info = session?.state?.draft;
+  const prompt = editDraftPrompt.value.trim();
+  if (!session || !info) return;
+  if (!prompt) {
+    session.actionError = 'Describe what should change.';
+    renderDraft(session);
+    editDraftPrompt.focus();
+    return;
+  }
+  void draftAction(session, 'actionError', async () => {
+    const { runId } = await api<{ runId: string }>(`${draftUrl(session)}/edit`, {
+      body: { revision: info.revision, prompt }, token: session.token, signal: session.controller.signal,
+    });
+    session.pendingEditRevision = info.revision;
+    session.state = { status: 'running', draft: info, runId };
+    session.feed?.follow(runId);
+  });
+});
+
+publishDraft.addEventListener('click', () => {
+  const session = draft;
+  const state = session?.state;
+  const info = state?.draft;
+  if (!session || !state || !info || info.publishedId) return;
+  void draftAction(session, 'actionError', async () => {
+    const { variantId } = await api<{ variantId: string }>(`${draftUrl(session)}/publish`, {
+      body: { revision: info.revision }, token: session.token, signal: session.controller.signal,
+    });
+    if (draft === session) {
+      session.state = { ...state, draft: { ...info, publishedId: variantId } };
+      el('published-library').hidden = false;
+      el('published-library').focus();
+    }
+    void loadGallery();
+  });
 });
 
 const roomUrl = (session: RoomSession) => `/api/rooms/${encodeURIComponent(session.id)}`;
@@ -210,6 +499,10 @@ function acceptSnapshot(session: RoomSession, snapshot: RoomSnapshot) {
     (before.revision === snapshot.revision && before.seat === snapshot.seat))) return;
   session.snapshot = snapshot;
   renderRoom(session);
+  if (snapshot.phase === 'finished' && (before?.phase !== 'finished' || before.result !== snapshot.result)) {
+    // An already-finished room opens on its final position without replaying the celebration.
+    showEnding('room', snapshot.result, before !== null && before.phase !== 'finished');
+  }
 }
 
 async function refreshRoom(session: RoomSession): Promise<boolean> {
@@ -276,6 +569,12 @@ joinButton.addEventListener('click', () => void roomAction(async session => {
 }));
 
 function sendMove(move: Move) {
+  const session = draft;
+  if (session?.snapshot) {
+    const { players } = session.snapshot;
+    void draftAction(session, 'testError', () => submitDraftTest(session, players, move));
+    return;
+  }
   const snapshot = room?.snapshot;
   if (!snapshot) return;
   resetSelection();
@@ -289,19 +588,69 @@ function sendMove(move: Move) {
 }
 
 function applyRoute(focus = false) {
-  const id = new URLSearchParams(location.hash.slice(1)).get('room');
-  if ((room?.id ?? null) === id) return;
+  const hash = new URLSearchParams(location.hash.slice(1));
+  const id = hash.get('room');
+  const draftId = id === null ? hash.get('draft') : null;
+  const variantId = id === null && draftId === null ? hash.get('variant') : null;
+  const previousVariant = selectedVariant?.id ?? null;
+  if ((room?.id ?? null) === id && (draft?.id ?? null) === draftId && previousVariant === variantId) return;
   if (room) {
     clearTimeout(room.timer);
     room.controller.abort();
   }
+  if (draft) {
+    clearTimeout(draft.timer);
+    draft.controller.abort();
+  }
   resetSelection();
+  clearEnding();
+  el('ending-share-status').textContent = '';
   keyboardCell = 0;
   room = null;
-  home.hidden = id !== null;
+  draft = null;
+  selectedVariant = variantId === null ? null : { id: variantId };
+  home.hidden = id !== null || draftId !== null || variantId !== null;
   roomPanel.hidden = id === null;
+  draftPanel.hidden = draftId === null;
+  variantPanel.hidden = variantId === null;
+  variantDetails.hidden = true;
+  message(variantRoomStatus, '');
+  if (selectedVariant) {
+    renderVariant();
+    if (focus) variantHeading.focus();
+    return;
+  }
+  if (draftId !== null) {
+    const session: DraftSession = {
+      id: draftId, token: draftToken(draftId), controller: new AbortController(), state: null,
+      snapshot: null, busy: false, retry: false, autoTest: false, syncError: '', actionError: '', testError: '',
+    };
+    draft = session;
+    el('draft-activity').hidden = !session.token;
+    if (session.token) {
+      session.feed = openDraftFeed({
+        url: draftUrl(session), token: session.token, signal: session.controller.signal,
+        status: el('activity-status'), console: el('activity-console'),
+        log: el<HTMLOListElement>('activity-log'), empty: el('activity-empty'),
+      });
+    }
+    el('draft-game').append(boardArea);
+    editDraftPrompt.value = '';
+    testCount.replaceChildren();
+    void refreshDraft(session);
+    if (focus) el('draft-title').focus();
+    return;
+  }
   if (id === null) {
-    if (focus) el('home-title').focus();
+    if (focus) {
+      if (previousVariant === null) {
+        el('home-title').focus();
+      } else {
+        const href = routeHash('variant', previousVariant);
+        const title = Array.from(variants.querySelectorAll('a')).find(link => link.hash === href);
+        (title ?? el('library-title')).focus();
+      }
+    }
     return;
   }
   const session: RoomSession = {
@@ -309,6 +658,7 @@ function applyRoute(focus = false) {
     busy: false, mutation: 0, actionError: '', refreshError: '',
   };
   room = session;
+  el('room-layout').prepend(boardArea);
   el('room-title').textContent = 'Game room';
   el('room-phase').textContent = 'Connecting to the room…';
   el('room-identity').hidden = true;
@@ -327,9 +677,15 @@ function applyRoute(focus = false) {
   void pollRoom(session);
 }
 
-function navigate(id: string | null) {
+type RouteKind = 'room' | 'draft' | 'variant';
+
+function routeHash(kind: RouteKind, id: string) {
+  return `#${new URLSearchParams({ [kind]: id })}`;
+}
+
+function navigate(id: string | null, kind: RouteKind = 'room') {
   const url = new URL(location.href);
-  url.hash = id === null ? '' : new URLSearchParams({ room: id }).toString();
+  url.hash = id === null ? '' : routeHash(kind, id);
   history.pushState(null, '', url);
   applyRoute(true);
 }
@@ -337,6 +693,10 @@ function navigate(id: string | null) {
 window.addEventListener('popstate', () => applyRoute(true));
 window.addEventListener('hashchange', () => applyRoute(true));
 window.addEventListener('storage', event => {
+  if (event.key === recentDraftKey) {
+    recentDraft = event.newValue;
+    updateResumeDraft();
+  }
   const session = room;
   if (!session || event.key !== tokenKey(session.id) || !event.newValue || event.newValue === session.token) return;
   session.token = event.newValue;
@@ -344,32 +704,36 @@ window.addEventListener('storage', event => {
   paintSelection();
   void refreshRoom(session);
 });
-for (const link of document.querySelectorAll<HTMLAnchorElement>('.brand, .room-nav a')) {
+for (const link of document.querySelectorAll<HTMLAnchorElement>('.brand, .room-nav a, #published-library, #ending-library')) {
   link.addEventListener('click', event => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !room) return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || (!room && !draft && !selectedVariant)) return;
     event.preventDefault();
     navigate(null);
+    if (link.id === 'published-library' || link.id === 'ending-library') el('library-title').focus();
   });
 }
 document.querySelector('.skip-link')?.addEventListener('click', event => {
   event.preventDefault();
   el('content').focus();
 });
-shareButton.addEventListener('click', async () => {
+async function copyRoomLink(status: HTMLElement) {
   const session = room;
   if (!session) return;
   const input = el<HTMLInputElement>('room-link');
   try {
     await navigator.clipboard.writeText(input.value);
-    if (room === session) message(el('share-status'), 'Room link copied.');
+    if (room === session) message(status, 'Room link copied.');
   } catch {
     if (room !== session) return;
+    status.textContent = '';
     el('room-link-field').hidden = false;
     input.focus();
     input.select();
     message(el('share-status'), 'Copy the selected link to share this room.');
   }
-});
+}
+shareButton.addEventListener('click', () => void copyRoomLink(el('share-status')));
+el('copy-finished-room').addEventListener('click', () => void copyRoomLink(el('ending-share-status')));
 
 function renderRoom(session: RoomSession) {
   const snapshot = session.snapshot!;
@@ -379,11 +743,11 @@ function renderRoom(session: RoomSession) {
   const remaining = snapshot.players - count;
   message(el('room-phase'), phase === 'lobby'
     ? `Waiting for ${remaining} more ${remaining === 1 ? 'player' : 'players'}`
-    : phase === 'finished' ? snapshot.result ?? 'Game finished'
+    : phase === 'finished' ? ''
       : seat === turn ? 'Your turn' : `Player ${turn + 1} to move`);
   message(el('room-identity'), seat === null ? 'Spectating' : `You are Player ${seat + 1}`);
   el('room-details').hidden = false;
-  el('room-rules').textContent = snapshot.rules;
+  renderRules(el('room-rules'), snapshot.rules);
   const rows = occupied.map((filled, index) => {
     const row = document.createElement('li');
     row.className = 'seat';
@@ -410,9 +774,10 @@ function renderRoom(session: RoomSession) {
   boardStage.hidden = !view;
   el('board-empty').hidden = !!view;
   if (view) {
-    renderBoard(view);
+    renderBoard(view, phase === 'finished');
     if (lostBoardFocus) squares[keyboardCell].focus();
-  } else el('board-placeholder').textContent = 'The board opens when all seats are filled.';
+  } else el('board-placeholder').textContent = phase === 'finished' ? 'Final board unavailable.'
+    : 'The board opens when all seats are filled.';
 }
 
 const art = new Map<string, string>();
@@ -448,13 +813,15 @@ function pieceNode(piece: BoardView['pieces'][number]) {
   return node;
 }
 
-function renderBoard(view: BoardView) {
+function renderBoard(view: BoardView, finished: boolean) {
   const focused = document.activeElement instanceof HTMLElement && board.contains(document.activeElement);
   const pieces = new Map(view.pieces.map(piece => [piece.cell, piece]));
   const blocked = new Set(view.blocked);
   boardStage.style.setProperty('--columns', String(view.width));
   boardStage.style.setProperty('--rows', String(view.height));
-  board.setAttribute('aria-label', `Game board, ${view.width} columns by ${view.height} rows`);
+  board.setAttribute('aria-label', `${finished ? 'Final' : 'Game'} board, ${view.width} columns by ${view.height} rows`);
+  board.setAttribute('aria-description', finished ? 'Use the arrow keys to review the final position.'
+    : 'Use the arrow keys to navigate, Enter to select a square, and Escape to cancel a move.');
   keyboardCell = Math.min(keyboardCell, view.width * view.height - 1);
   const cells = document.createDocumentFragment();
   squares = [];
@@ -464,6 +831,7 @@ function renderBoard(view: BoardView) {
     square.className = 'square';
     square.dataset.cell = String(cell);
     square.tabIndex = cell === keyboardCell ? 0 : -1;
+    if (finished) square.setAttribute('aria-disabled', 'true');
     const x = cell % view.width;
     const y = Math.floor(cell / view.width);
     square.classList.toggle('dark', (x + y) % 2 === 1);
@@ -491,9 +859,13 @@ function coordinateMark(kind: 'file' | 'rank', text: string) {
   return mark;
 }
 
+function boardBusy() {
+  return room?.busy || draft?.busy || !!draft?.syncError || draft?.state?.status === 'running';
+}
+
 function legalMoves() {
-  const snapshot = room?.snapshot;
-  return room && !room.busy && snapshot?.phase === 'playing' && snapshot.seat === snapshot.turn ? snapshot.moves : [];
+  const snapshot = activeSnapshot();
+  return !boardBusy() && snapshot?.phase === 'playing' && snapshot.seat === snapshot.turn ? snapshot.moves : [];
 }
 
 function resetSelection() {
@@ -506,7 +878,7 @@ function resetSelection() {
 }
 
 function paintSelection() {
-  const snapshot = room?.snapshot;
+  const snapshot = activeSnapshot();
   if (!snapshot?.view) return;
   const moves = legalMoves();
   const sources = new Set(moves.map(move => move.from));
@@ -532,13 +904,22 @@ function paintSelection() {
     square.setAttribute('aria-label', hint ? `${square.dataset.label}, ${hint}` : square.dataset.label!);
   }
   cancelButton.hidden = source === null;
-  const instruction = room?.busy ? 'Updating the room…'
+  const finalLabel = el('final-board-label');
+  const instructionLabel = el('board-instruction');
+  if (snapshot.phase === 'finished') {
+    const status = snapshot.view.status;
+    message(instructionLabel, '');
+    message(finalLabel, status && status !== snapshot.result ? `Final board · ${status}` : 'Final board');
+    return;
+  }
+  finalLabel.hidden = true;
+  const instruction = boardBusy() ? (draft ? 'Playtest paused…' : 'Updating the room…')
     : offered.length ? 'Choose how to complete the move.'
       : destination !== null ? 'Choose a target to complete the move.'
         : source !== null ? 'Choose a highlighted destination.'
           : moves.length ? 'Select or drag a piece to move.'
             : snapshot.phase === 'playing' && snapshot.seat === snapshot.turn ? 'No legal moves.' : '';
-  message(el('board-instruction'), [instruction, snapshot.view.status].filter(Boolean).join(' '));
+  message(instructionLabel, [instruction, snapshot.view.status].filter(Boolean).join(' '));
 }
 
 function showChoices(moves: Move[], includeNoTarget: boolean) {
@@ -625,7 +1006,7 @@ board.addEventListener('focusin', event => {
   square.tabIndex = 0;
 });
 board.addEventListener('keydown', event => {
-  const view = room?.snapshot?.view;
+  const view = activeSnapshot()?.view;
   const square = boardCell(event.target);
   if (!view || !square) return;
   const cell = Number(square.dataset.cell);
@@ -736,7 +1117,7 @@ async function loadArt() {
       const url = new URL(value, location.origin);
       if (url.origin === location.origin && url.pathname.startsWith('/art/')) art.set(id, url.pathname);
     }
-    const view = room?.snapshot?.view;
+    const view = activeSnapshot()?.view;
     if (view) {
       for (const piece of view.pieces) {
         if (art.has(piece.art)) squares[piece.cell]?.querySelector('.piece')?.replaceWith(pieceNode(piece));
@@ -745,6 +1126,7 @@ async function loadArt() {
   } catch { /* The board remains playable with text pieces. */ }
 }
 
+updateResumeDraft();
 applyRoute();
 void loadGallery();
 void loadArt();

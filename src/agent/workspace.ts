@@ -4,10 +4,17 @@ import { MAX_SOURCE_BYTES } from '../engine/runtime.ts';
 // The host loads only trusted reference files. All model-supplied paths below
 // address the per-generation map, never the host filesystem.
 export const ENTRY = 'game.js';
+export const RULES = 'RULES.md';
 const MAX_DRAFTS = 12;
 const MAX_READ_CHARS = 20_000;
 
-export async function createWorkspace() {
+export type WorkspaceCheckpoint = {
+  get(path: string): string;
+  snapshot(): Record<string, string>;
+  restore(files: Readonly<Record<string, string>>): void;
+};
+
+export async function createWorkspace(existingSource?: string, existingRules?: string) {
   const docs = new URL('../../docs/engine.md', import.meta.url);
   const dir = new URL('../../examples/', import.meta.url);
   const examples = (await readdir(dir, { withFileTypes: true }))
@@ -23,13 +30,16 @@ export async function createWorkspace() {
 
   function get(path: string) {
     const text = drafts.get(path) ?? referenceFiles.get(path);
-    if (text === undefined) throw new Error('Virtual file not found. Use list to see available paths.');
+    if (text === undefined) {
+      if (path === RULES) throw new Error('RULES.md is missing. Write the rules before submitting.');
+      throw new Error('Virtual file not found. Use list to see available paths.');
+    }
     return text;
   }
 
   function write(path: string, text: string) {
-    if (path !== ENTRY && !/^draft\/[\w-]+\.(?:js|txt)$/.test(path)) {
-      throw new Error('Only game.js and draft/<name>.js or draft/<name>.txt are writable.');
+    if (path !== ENTRY && path !== RULES && !/^draft\/[\w-]+\.(?:js|txt)$/.test(path)) {
+      throw new Error('Only game.js, RULES.md, and draft/<name>.js or draft/<name>.txt are writable.');
     }
     if (Buffer.byteLength(text) > MAX_SOURCE_BYTES) {
       throw new Error(`Virtual file exceeds ${MAX_SOURCE_BYTES / 1024} KiB.`);
@@ -81,5 +91,19 @@ export async function createWorkspace() {
     return matches.join('\n') || 'No matches.';
   }
 
-  return { get, read, write, edit, list, search };
+  if (existingSource !== undefined) write(ENTRY, existingSource);
+  if (existingRules !== undefined) write(RULES, existingRules);
+
+  function snapshot() {
+    return Object.fromEntries(drafts);
+  }
+
+  function restore(files: Readonly<Record<string, string>>) {
+    // The host has already seeded the accepted revision's authoritative files.
+    for (const [path, text] of Object.entries(files)) {
+      if (!drafts.has(path)) write(path, text);
+    }
+  }
+
+  return { get, read, write, edit, list, search, snapshot, restore };
 }

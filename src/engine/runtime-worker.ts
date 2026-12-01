@@ -25,7 +25,17 @@ const bootstrap = gameKitSource + String.raw`
   const { isFinite } = Number;
   const { apply, ownKeys } = Reflect;
   const { Error: GuestError } = root;
-  const slice = Function.prototype.call.bind(String.prototype.slice);
+  const FunctionPrototype = Function.prototype;
+  const slice = FunctionPrototype.call.bind(String.prototype.slice);
+  // QuickJS needs its Eval intrinsic even for host evalCode(). Remove the
+  // guest's compiler entry points before running any plug-in source.
+  // Promise:false also omits the async and async-generator constructor prototypes.
+  if (!Reflect.deleteProperty(root, 'eval') ||
+      !Reflect.deleteProperty(root, 'Function') ||
+      !Reflect.deleteProperty(FunctionPrototype, 'constructor') ||
+      !Reflect.deleteProperty(getPrototypeOf(function* () {}), 'constructor')) {
+    throw new GuestError('Could not disable dynamic code compilation');
+  }
   const maxOutput = ${MAX_OUTPUT_BYTES};
 
   function data(obj, key, enumerable = true) {
@@ -113,7 +123,7 @@ const bootstrap = gameKitSource + String.raw`
 
 const MAX_CELLS = MAX_DIMENSION * MAX_DIMENSION;
 const MAX_MOVES = 4096;
-const intrinsics = { ...DefaultIntrinsics, Date: false, Eval: false, Proxy: false, Promise: false };
+const intrinsics = { ...DefaultIntrinsics, Date: false, Proxy: false, Promise: false };
 
 type Data = Record<string, unknown>;
 type Applied = { state: unknown; nextTurn: number; result?: string };
@@ -252,7 +262,12 @@ function evaluate(wasm: QuickJSWASMModule, source: string, method: PluginMethod,
     runtime.setInterruptHandler(() => ++ticks > 256);
     const vm = runtime.newContext({ intrinsics });
     try {
-      using bridge = vm.evalCode(bootstrap, 'sandbox.js', { type: 'global' }).unwrap();
+      const setup = vm.evalCode(bootstrap, 'sandbox.js', { type: 'global' });
+      if (setup.error) {
+        setup.error.dispose();
+        throw new Error('Could not initialize the plug-in sandbox');
+      }
+      using bridge = setup.value;
       using run = vm.getProp(bridge, 'run');
       using describe = vm.getProp(bridge, 'describe');
       const loaded = vm.evalCode(`"use strict";\n${source}`, 'plugin.js', { type: 'global' });
