@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en" data-type="software" data-radius="soft" data-buttons="solid" data-motion>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="page-type" content="software">
+    <meta name="site-kind" content="gaming">
+    <title>Variant Forge</title>
+    <link rel="stylesheet" href="/style.css">
+    <script type="module" src="/main.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="wrap topbar-inner">
+        <a class="skip-link" href="#content">Skip to content</a>
+        <a class="brand" href="/">
+          <span class="brand-mark" aria-hidden="true">♞</span>
+          Variant Forge
+        </a>
+        <span class="topbar-meta">Chess variants for 2–4 players</span>
+      </div>
+    </header>
+    <main id="content" class="wrap" tabindex="-1">
+      <section id="home" aria-labelledby="home-title">
+        <div class="page-heading">
+          <h1 id="home-title" tabindex="-1">Custom chess</h1>
+          <p>Start a room from the library, or write your own rules.</p>
+        </div>
+        <div class="home-layout">
+          <section class="panel library" aria-labelledby="library-title">
+            <h2 id="library-title">Variant library</h2>
+            <p id="gallery-status" class="message" role="status">Loading variants…</p>
+            <button type="button" class="btn" id="reload-gallery" hidden>Reload library</button>
+            <ul id="variants" class="variants"></ul>
+          </section>
+          <section class="panel workshop" aria-labelledby="workshop-title">
+            <h2 id="workshop-title">New variant</h2>
+            <p class="panel-intro">Describe the board, pieces, and how to win. The creation agent turns your rules into a playable game.</p>
+            <form id="generation-form" method="post" action="/api/generations">
+              <fieldset id="generation-fields" class="form-fields" aria-label="Variant details">
+                <label class="field">Title <span class="field-note">Optional</span>
+                  <input id="variant-title" name="title" maxlength="120" autocomplete="off">
+                </label>
+                <label class="field">Rules
+                  <textarea id="variant-rules" name="prompt" rows="6" maxlength="8000" required></textarea>
+                </label>
+                <fieldset class="count-options">
+                  <legend>Supported player counts</legend>
+                  <div class="count-row">
+                    <label><input type="checkbox" name="counts" value="2" checked> 2</label>
+                    <label><input type="checkbox" name="counts" value="3"> 3</label>
+                    <label><input type="checkbox" name="counts" value="4"> 4</label>
+                  </div>
+                </fieldset>
+                <button class="btn primary" type="submit">Generate variant</button>
+              </fieldset>
+            </form>
+            <p id="generation-status" class="message" role="status" hidden></p>
+          </section>
+        </div>
+      </section>
+      <section id="room" aria-labelledby="room-title" hidden>
+        <div class="room-nav">
+          <a class="text-link" href="/">‹ Variant library</a>
+          <button type="button" class="btn" id="share-room">Copy room link</button>
+        </div>
+        <label id="room-link-field" class="field share-field" hidden>Room link
+          <input id="room-link" readonly>
+        </label>
+        <p id="share-status" class="message" role="status" hidden></p>
+        <div class="page-heading room-heading">
+          <div>
+            <h1 id="room-title" tabindex="-1">Game room</h1>
+            <p id="room-phase" role="status"></p>
+          </div>
+          <span id="room-identity" class="identity" hidden></span>
+        </div>
+        <p id="room-message" class="message" role="status" hidden></p>
+        <div class="room-layout">
+          <div class="board-area">
+            <div class="board-empty" id="board-empty">
+              <span class="board-emblem" aria-hidden="true">♞</span>
+              <p id="board-placeholder">Opening room…</p>
+            </div>
+            <div id="board-stage" hidden>
+              <div class="board-toolbar">
+                <p id="board-instruction" role="status"></p>
+                <button class="btn compact" type="button" id="cancel-move" hidden>Cancel move</button>
+              </div>
+              <div class="board-window">
+                <div id="board" role="group" aria-label="Game board" aria-description="Use the arrow keys to navigate, Enter to select a square, and Escape to cancel a move."></div>
+              </div>
+              <div id="move-choices" role="group" aria-label="Move choices" hidden></div>
+            </div>
+          </div>
+          <aside id="room-details" class="panel room-details" aria-label="Room details" hidden>
+            <h2>Players</h2>
+            <ol id="seats" class="seats"></ol>
+            <button type="button" class="btn primary" id="join-room" hidden>Join game</button>
+            <h2>Rules</h2>
+            <p id="room-rules" class="rules"></p>
+          </aside>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap footer">
+      <a class="text-link" href="/art/CREDITS.md">Piece artwork credits</a>
+    </footer>
+  </body>
+</html>

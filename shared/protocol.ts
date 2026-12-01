@@ -1,0 +1,44 @@
+export interface VariantView {
+  id: string;
+  title: string;
+  rules: string;
+  counts: number[];
+}
+
+export type GenerationView =
+  | { status: 'running' }
+  | { status: 'done'; variantId: string }
+  | { status: 'failed'; error?: string | null };
+
+export type Cell = number;
+
+export interface BoardView {
+  width: number;
+  height: number;
+  pieces: { cell: Cell; seat: number; art: string; label: string }[];
+  blocked?: Cell[];
+  status?: string;
+}
+
+export interface Move {
+  id: string;
+  from: Cell;
+  to: Cell;
+  target?: Cell;
+  label?: string;
+}
+
+export interface RoomSnapshot {
+  id: string;
+  title: string;
+  rules: string;
+  players: number;
+  occupied: boolean[];
+  seat: number | null;
+  phase: 'lobby' | 'playing' | 'finished';
+  turn: number;
+  revision: number;
+  view: BoardView | null;
+  moves: Move[];
+  result: string | null;
+}
