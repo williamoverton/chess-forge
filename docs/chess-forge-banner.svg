@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="180" viewBox="0 0 900 180" role="img" aria-labelledby="title">
+  <title id="title">Chess Forge</title>
+  <rect width="900" height="180" rx="12" fill="#0b1516"/>
+  <g transform="translate(48 26) scale(4)">
+    <path fill="#c6f467" d="M3 3h6v5h4V3h6v5h4V3h6v10l-5 4 1.5 8h-19L8 17l-5-4zM5 27h22v3H5z"/>
+    <path fill="#0b1516" d="M13 15h6l-1 7h-4z"/>
+  </g>
+  <text x="208" y="115" font-family="system-ui, sans-serif" font-weight="700" font-size="76" fill="#ffffff">Chess Forge</text>
+</svg>

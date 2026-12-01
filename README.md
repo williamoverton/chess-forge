@@ -2,6 +2,8 @@
 
 *Invent a chess variant. Play it online with friends.*
 
+![Chess Forge banner with its lime-green rook](docs/chess-forge-banner.svg)
+
 What if captures left cracks in the board? Or three armies fought over the same crown? Describe the rules and Chess Forge makes a game you can try, tweak, and play with friends. Games are for two to four people, with no accounts or AI opponents: the AI writes the game, and you play it.
 
 ## Contents
