@@ -30,7 +30,8 @@ try {
   }
   db.exec(`
     UPDATE generations SET status='failed', error='Generation interrupted by server restart.' WHERE status='running';
-    CREATE UNIQUE INDEX IF NOT EXISTS generations_single_running ON generations(status) WHERE status='running';
+    DROP INDEX IF EXISTS generations_single_running;
+    CREATE INDEX IF NOT EXISTS generations_running ON generations(status) WHERE status='running';
     COMMIT;
   `);
 } catch (err) {

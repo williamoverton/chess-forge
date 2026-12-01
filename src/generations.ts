@@ -10,11 +10,13 @@ type Status = 'running' | 'done' | 'failed';
 type DraftRow = { title: string | null; rules: string | null; counts: string | null; revision: number };
 type GenerationRow = { revision: number; status: Status; variantId: string | null };
 type Brief = Parameters<typeof generate>[0];
-type Run = { attemptId: string; feed: RunFeed; storageError?: string };
+type Run = { attemptId: string; feed: RunFeed; active: boolean; storageError?: string };
 type LogFields = Record<string, string | number | boolean>;
 const recentRuns = new Map<string, Run>();
 const MAX_RECENT_RUNS = 16;
-const AGENT_BUSY = 'The creation agent is working on another game. Try again when it finishes.';
+const MAX_CONCURRENT_GENERATIONS = 10;
+const hasCapacity = `(SELECT COUNT(*) FROM generations WHERE status='running') < ${MAX_CONCURRENT_GENERATIONS}`;
+const AGENT_BUSY = 'All creation agents are busy. Try again when one finishes.';
 
 const readStatus = db.prepare(`
   SELECT revision, status, variant_id AS variantId, error, title, rules, counts, attempt_id AS attemptId
@@ -31,12 +33,12 @@ const readDraft = db.prepare(`
 `);
 const start = db.prepare(`
   INSERT INTO generations(id, status, token_hash, attempt_id)
-  SELECT ?, 'running', ?, ? WHERE NOT EXISTS (SELECT 1 FROM generations WHERE status='running')
+  SELECT ?, 'running', ?, ? WHERE ${hasCapacity}
 `);
 // Reserve a sequence number at each edit boundary, even if the new attempt has emitted nothing yet.
 const beginEdit = db.prepare(`
   UPDATE generations SET status='running', error=NULL, attempt_id=?, feed='[]', feed_seq=feed_seq+1
-  WHERE id=? AND revision=? AND NOT EXISTS (SELECT 1 FROM generations WHERE status='running')
+  WHERE id=? AND revision=? AND status<>'running' AND ${hasCapacity}
   RETURNING continuation_id AS priorAttemptId, feed_seq AS feedSeq
 `);
 const finish = db.prepare(`
@@ -114,10 +116,14 @@ function runGeneration(attempt: GenerationAttempt, brief: Brief, feedSeq: number
       return false;
     }
   });
-  const run: Run = { attemptId, feed };
+  const run: Run = { attemptId, feed, active: true };
   recentRuns.delete(id);
   recentRuns.set(id, run);
-  if (recentRuns.size > MAX_RECENT_RUNS) recentRuns.delete(recentRuns.keys().next().value!);
+  if (recentRuns.size > MAX_RECENT_RUNS) {
+    for (const [key, cached] of recentRuns) {
+      if (!cached.active) { recentRuns.delete(key); break; }
+    }
+  }
 
   const storageError = `The server could not save the draft. Contact the server operator with reference ${id}.`;
   const recordFailure = (message: string) => {
@@ -159,7 +165,7 @@ function runGeneration(attempt: GenerationAttempt, brief: Brief, feedSeq: number
     } finally {
       feed.end();
     }
-  })();
+  })().finally(() => { run.active = false; });
 }
 
 export function startGeneration(body: Record<string, unknown>) {
@@ -217,7 +223,9 @@ export function editGeneration(id: string, token: string, body: Record<string, u
   const attemptId = randomUUID();
   const claimed = beginEdit.get(attemptId, id, revision) as { priorAttemptId: string | null; feedSeq: number } | undefined;
   if (!claimed) {
-    requireRevision(owned<GenerationRow>(readGeneration, id, token).revision, revision);
+    const row = owned<GenerationRow>(readGeneration, id, token);
+    requireRevision(row.revision, revision);
+    if (row.status === 'running') throw problem(409, 'An edit is already running for this draft.');
     throw problem(503, AGENT_BUSY);
   }
   runGeneration({
