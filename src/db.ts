@@ -67,6 +67,12 @@ function migrate(db: DatabaseSync) {
   db.exec(`
     DROP INDEX IF EXISTS generations_single_running;
     CREATE INDEX IF NOT EXISTS generations_running ON generations(status) WHERE status='running';
+    CREATE TABLE IF NOT EXISTS generation_admissions (
+      ip_hash TEXT NOT NULL,
+      accepted_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS generation_admissions_ip_time ON generation_admissions(ip_hash, accepted_at);
+    CREATE INDEX IF NOT EXISTS generation_admissions_expiry ON generation_admissions(accepted_at);
     CREATE TABLE IF NOT EXISTS rooms (
       id TEXT PRIMARY KEY NOT NULL,
       variant_id TEXT NOT NULL REFERENCES variants(id),

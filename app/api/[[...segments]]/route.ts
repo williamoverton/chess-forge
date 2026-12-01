@@ -7,7 +7,7 @@ import { playtest } from '../../../src/playtest.ts';
 import { publishedPreview } from '../../../src/preview.ts';
 import { problem } from '../../../src/problem.ts';
 import { roomRequest } from '../../../src/rooms.ts';
-import { bearerToken, errorResponse, json, jsonBody, requireSameOrigin } from '../http.ts';
+import { bearerToken, errorResponse, generationClientIp, json, jsonBody, requireSameOrigin } from '../http.ts';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -64,10 +64,10 @@ async function post(request: Request, segments: string[]) {
       if (id && segments.length === 3 && action === 'fork') return json(forkVariant(id, await jsonBody(request)), 201);
       break;
     case 'generations':
-      if (segments.length === 1) return json(startGeneration(await jsonBody(request)), 202);
+      if (segments.length === 1) return json(startGeneration(await jsonBody(request), generationClientIp(request)), 202);
       if (id && segments.length === 3) {
         const token = bearerToken(request);
-        if (action === 'edit') return json(editGeneration(id, token, await jsonBody(request)), 202);
+        if (action === 'edit') return json(editGeneration(id, token, await jsonBody(request), generationClientIp(request)), 202);
         if (action === 'publish') return json(publishGeneration(id, token, await jsonBody(request)));
         if (action === 'test') return json(await playtest(id, token, await jsonBody(request)));
       }

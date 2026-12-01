@@ -52,6 +52,8 @@ Link to a game at `/variants/<id>` or invite friends directly to `/rooms/<id>`. 
 
 ## Generation and trust
 
-The AI uses `deepseek/deepseek-v4.1-flash-1017` via OpenRouter at medium effort, with up to 100 model turns per request. Up to 10 different games can be generated or revised concurrently. Each draft allows one active edit; when all slots are busy, new requests must retry later. Set a spending cap on the OpenRouter key: anyone reaching the site can spend it, and there are no per-IP quotas. Prompts and tool context are sent to the model provider. Do not include secrets in prompts.
+Each IP address can start **5 AI runs per rolling 5 minutes** and **50 per rolling 24 hours**, counting new variants and revisions together. An accepted run counts even if generation later fails. Requests over either quota return HTTP 429 with a `Retry-After` delay covering both limits. Browsing, playing, forking, playtesting and publishing do not use this quota. People sharing a public IP share the allowance.
+
+The AI uses `deepseek/deepseek-v4.1-flash-1017` via OpenRouter at medium effort, with up to 100 model turns per request. Up to 10 different games can be generated or revised concurrently, with one active edit per draft. Set a spending cap on the OpenRouter key for a hard overall ceiling: run costs vary, and clients on different IPs have separate allowances. Prompts and tool context are sent to the model provider. Do not include secrets in prompts.
 
 The AI edits a virtual workspace, not this checkout. See [`docs/engine.md`](docs/engine.md) for the QuickJS plug-in interface and `examples/` for authoring references, not seeded gallery entries. Rules run on the server, not in browsers. Validation checks the supported setup and move interface; it cannot prove an invented game's rules are balanced or always terminate in a winner. Browser artwork uses the local Moddable Chess catalogue; credits and upstream notices are under `public/art/`.

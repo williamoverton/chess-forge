@@ -21,10 +21,15 @@ const MAX_RECENT_RUNS = 16;
 const MAX_CONCURRENT_GENERATIONS = 10;
 const hasCapacity = `(SELECT COUNT(*) FROM generations WHERE status='running') < ${MAX_CONCURRENT_GENERATIONS}`;
 const AGENT_BUSY = 'All creation agents are busy. Try again when one finishes.';
+const GENERATION_QUOTA = 50;
+const QUOTA_WINDOW_MS = 24 * 60 * 60 * 1000;
+const BURST_QUOTA = 5;
+const BURST_WINDOW_MS = 5 * 60 * 1000;
 
 type GenerationStatements = Record<
   'readStatus' | 'readGeneration' | 'readFeed' | 'readDraft' | 'start' | 'readVariantTitle' | 'fork'
-  | 'beginEdit' | 'finish' | 'fail' | 'saveFeed' | 'insertVariant' | 'markPublished',
+  | 'beginEdit' | 'finish' | 'fail' | 'saveFeed' | 'insertVariant' | 'markPublished'
+  | 'readAdmissions' | 'saveAdmission' | 'pruneAdmissions',
   StatementSync
 >;
 
@@ -79,6 +84,12 @@ function prepareStatements(): GenerationStatements {
       UPDATE generations SET variant_id=?
       WHERE id=? AND revision=? AND variant_id IS NULL AND status<>'running'
     `),
+    readAdmissions: db.prepare(`
+      SELECT accepted_at FROM generation_admissions WHERE ip_hash=? AND accepted_at>?
+      ORDER BY accepted_at DESC LIMIT 1 OFFSET ?
+    `),
+    saveAdmission: db.prepare('INSERT INTO generation_admissions(ip_hash, accepted_at) VALUES (?, ?)'),
+    pruneAdmissions: db.prepare('DELETE FROM generation_admissions WHERE accepted_at<=?'),
   };
 }
 
@@ -89,6 +100,41 @@ function sql() {
 
 function digest(token: string) {
   return createHash('sha256').update(token).digest('hex');
+}
+
+function claimGeneration<T>(ip: string, claim: () => T): T {
+  const db = database();
+  const { readAdmissions, saveAdmission, pruneAdmissions } = sql();
+  const ipHash = digest(`generation quota:${ip}`);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    // Keep invalid or busy requests uncharged and preserve their existing errors.
+    const claimed = claim();
+    const now = Date.now();
+    const cutoff = now - QUOTA_WINDOW_MS;
+    // The Nth newest admission must expire before another run can start.
+    const nextSlot = (since: number, limit: number) => {
+      const row = readAdmissions.get(ipHash, since, limit - 1);
+      return row ? Number(row.accepted_at) - since : 0;
+    };
+    const daily = nextSlot(cutoff, GENERATION_QUOTA);
+    const burst = nextSlot(now - BURST_WINDOW_MS, BURST_QUOTA);
+    if (daily || burst) {
+      const retryAfter = Math.ceil(Math.max(daily, burst) / 1000);
+      const minutes = Math.ceil(retryAfter / 60);
+      const hours = Math.floor(minutes / 60);
+      const wait = hours ? `${hours}h${minutes % 60 ? ` ${minutes % 60}m` : ''}` : `${minutes}m`;
+      const limit = daily >= burst ? `${GENERATION_QUOTA} AI runs per 24 hours` : `${BURST_QUOTA} AI runs per 5 minutes`;
+      throw Object.assign(problem(429, `This IP address has reached the limit of ${limit}. Try again in ${wait}.`), { retryAfter });
+    }
+    pruneAdmissions.run(cutoff);
+    saveAdmission.run(ipHash, now);
+    db.exec('COMMIT');
+    return claimed;
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 function owned<T>(statement: StatementSync, id: string, token: string): T {
@@ -195,7 +241,7 @@ function runGeneration(attempt: GenerationAttempt, brief: Brief, feedSeq: number
   })().finally(() => { run.active = false; });
 }
 
-export function startGeneration(body: Record<string, unknown>) {
+export function startGeneration(body: Record<string, unknown>, ip: string) {
   const { prompt, counts } = body;
   const title = typeof body.title === 'string' ? body.title.trim() : '';
   if (!title || title.length > 120) throw problem(400, 'Enter a variant title of at most 120 characters.');
@@ -207,7 +253,9 @@ export function startGeneration(body: Record<string, unknown>) {
   const id = randomUUID();
   const token = randomBytes(32).toString('base64url');
   const attemptId = randomUUID();
-  if (!sql().start.run(id, digest(token), attemptId).changes) throw problem(503, AGENT_BUSY);
+  claimGeneration(ip, () => {
+    if (!sql().start.run(id, digest(token), attemptId).changes) throw problem(503, AGENT_BUSY);
+  });
   runGeneration({ generationId: id, attemptId, baseRevision: 0 }, { title, prompt: prompt.trim(), counts }, 0);
   return { id, token, runId: attemptId };
 }
@@ -261,21 +309,22 @@ export function draftForTest(id: string, token: string, revision: unknown) {
   return { ...draft, source: row.source };
 }
 
-export function editGeneration(id: string, token: string, body: Record<string, unknown>) {
+export function editGeneration(id: string, token: string, body: Record<string, unknown>, ip: string) {
   const { revision, counts, title, rules, source } = draftForTest(id, token, body.revision);
   if (!validPrompt(body.prompt)) throw problem(400, 'Enter revision instructions of at most 8,000 characters.');
   requireAgent();
   const attemptId = randomUUID();
   const { beginEdit, readGeneration } = sql();
-  const claimed = beginEdit.get(attemptId, id, revision) as {
-    priorAttemptId: string | null; feedSeq: number; titleLocked: number;
-  } | undefined;
-  if (!claimed) {
-    const row = owned<GenerationRow>(readGeneration, id, token);
-    requireRevision(row.revision, revision);
-    if (row.status === 'running') throw problem(409, 'An edit is already running for this draft.');
+  const claimed = claimGeneration(ip, () => {
+    const row = beginEdit.get(attemptId, id, revision) as {
+      priorAttemptId: string | null; feedSeq: number; titleLocked: number;
+    } | undefined;
+    if (row) return row;
+    const current = owned<GenerationRow>(readGeneration, id, token);
+    requireRevision(current.revision, revision);
+    if (current.status === 'running') throw problem(409, 'An edit is already running for this draft.');
     throw problem(503, AGENT_BUSY);
-  }
+  });
   runGeneration({
     generationId: id, attemptId, baseRevision: revision,
     ...(claimed.priorAttemptId !== null && { priorAttemptId: claimed.priorAttemptId }),
