@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
+import type { BoardView, RoomSnapshot } from '../shared/protocol.ts';
 import { db } from './db.ts';
 import { runPlugin } from './engine/runtime.ts';
 
@@ -51,13 +52,6 @@ type Room = {
   result: string | null;
   seat: number | null;
   occupied_mask: number;
-};
-type BoardView = {
-  width: number;
-  height: number;
-  pieces: { cell: number; seat: number; art: string; label: string }[];
-  blocked?: number[];
-  status?: string;
 };
 type Move = { id: string; from: number; to: number; target?: number; label?: string };
 type Projection = { view: BoardView; moves: Move[] };
@@ -174,7 +168,7 @@ function projection(room: Room, version: Version): Promise<Projection> {
   return pending;
 }
 
-function snapshot(room: Room, projected: Projection | null) {
+function snapshot(room: Room, projected: Projection | null): RoomSnapshot {
   const { id, title, rules, players, seat, turn, revision, result, occupied_mask } = room;
   return {
     id, title, rules, players,

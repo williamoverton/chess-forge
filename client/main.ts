@@ -862,7 +862,12 @@ function pieceNode(piece: BoardView['pieces'][number]) {
   return node;
 }
 
-function fillSquare(square: HTMLElement, view: BoardView, cell: Cell, piece: BoardView['pieces'][number] | undefined, blocked: boolean) {
+type BoardMarker = NonNullable<BoardView['markers']>[number];
+
+function fillSquare(
+  square: HTMLElement, view: BoardView, cell: Cell, piece: BoardView['pieces'][number] | undefined,
+  blocked: boolean, marker: BoardMarker | undefined,
+) {
   const x = cell % view.width;
   const y = Math.floor(cell / view.width);
   const name = coord(view, cell);
@@ -873,13 +878,22 @@ function fillSquare(square: HTMLElement, view: BoardView, cell: Cell, piece: Boa
   if (piece) square.append(pieceNode(piece));
   if (x === 0) square.append(coordinateMark('rank', String(view.height - y)));
   if (y === view.height - 1) square.append(coordinateMark('file', name[0]));
+  if (marker) {
+    const badge = document.createElement('span');
+    badge.className = 'board-marker';
+    badge.dataset.color = marker.color;
+    badge.setAttribute('aria-hidden', 'true');
+    square.append(badge);
+    square.title = marker.label;
+  }
   const label = piece ? `Player ${piece.seat + 1} ${piece.label}` : blocked ? 'blocked' : 'empty';
-  return `${name}, ${label}`;
+  return marker ? `${name}, ${label}, marker: ${marker.label}` : `${name}, ${label}`;
 }
 
 function renderVariantPreview(view: BoardView, players: string) {
   const pieces = new Map(view.pieces.map(piece => [piece.cell, piece]));
   const blocked = new Set(view.blocked);
+  const markers = new Map(view.markers?.map(marker => [marker.cell, marker]));
   variantPreviewBoard.style.setProperty('--columns', String(view.width));
   variantPreviewBoard.style.setProperty('--rows', String(view.height));
   variantPreviewBoard.setAttribute('aria-label', `Starting board for ${players} players, ${view.width} columns by ${view.height} rows`);
@@ -894,7 +908,7 @@ function renderVariantPreview(view: BoardView, players: string) {
       square.setAttribute('role', 'cell');
       const label = document.createElement('span');
       label.className = 'square-label';
-      label.textContent = fillSquare(square, view, cell, pieces.get(cell), blocked.has(cell));
+      label.textContent = fillSquare(square, view, cell, pieces.get(cell), blocked.has(cell), markers.get(cell));
       square.append(label);
       row.append(square);
     }
@@ -907,6 +921,7 @@ function renderBoard(view: BoardView, finished: boolean) {
   const focused = document.activeElement instanceof HTMLElement && board.contains(document.activeElement);
   const pieces = new Map(view.pieces.map(piece => [piece.cell, piece]));
   const blocked = new Set(view.blocked);
+  const markers = new Map(view.markers?.map(marker => [marker.cell, marker]));
   boardStage.style.setProperty('--columns', String(view.width));
   boardStage.style.setProperty('--rows', String(view.height));
   board.setAttribute('aria-label', `${finished ? 'Final' : 'Game'} board, ${view.width} columns by ${view.height} rows`);
@@ -920,7 +935,7 @@ function renderBoard(view: BoardView, finished: boolean) {
     square.type = 'button';
     square.tabIndex = cell === keyboardCell ? 0 : -1;
     if (finished) square.setAttribute('aria-disabled', 'true');
-    square.dataset.label = fillSquare(square, view, cell, pieces.get(cell), blocked.has(cell));
+    square.dataset.label = fillSquare(square, view, cell, pieces.get(cell), blocked.has(cell), markers.get(cell));
     cells.append(square);
     squares.push(square);
   }

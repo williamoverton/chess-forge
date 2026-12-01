@@ -188,6 +188,16 @@ textarea { resize: vertical; min-height: 120px; }
 }
 .square.target::after { border-radius: 2px; }
 .square.target:has(.piece)::after { width: 84%; }
+.board-marker {
+  position: absolute; z-index: 2; bottom: 10%; left: 10%; width: clamp(6px, 18%, 15px);
+  aspect-ratio: 1; border: 1px solid var(--ink); border-radius: 1px;
+  background: var(--marker-color); box-shadow: 0 0 0 1px #fffaf0;
+  transform: rotate(45deg); pointer-events: none;
+}
+.board-marker[data-color='red'] { --marker-color: #ec5048; }
+.board-marker[data-color='amber'] { --marker-color: #ffbc35; }
+.board-marker[data-color='blue'] { --marker-color: #42a7ef; }
+.board-marker[data-color='green'] { --marker-color: #53bc68; }
 .file, .rank { position: absolute; font-size: clamp(9px, 1.2vw, 13px); font-weight: 600; line-height: 1; pointer-events: none; }
 .file { bottom: 3px; right: 3px; }
 .rank { top: 3px; left: 3px; }

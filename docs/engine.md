@@ -55,6 +55,7 @@ const boardView = {
   height: 8,
   pieces: [{ cell: 60, seat: 0, art: 'mce-chess/wK', label: 'White king' }],
   blocked: [0, 7],             // optional: non-playable cells
+  markers: [{ cell: 52, color: 'red', label: 'Mine: blasts adjacent pieces' }],
   status: 'Capture the crown', // optional display text
 };
 
@@ -69,6 +70,13 @@ on a blocked cell, and blocked cells must be unique. For art, use only
 `set/key` IDs from the supplied catalogue (`GET /api/art` maps IDs to local
 SVG URLs); never return a URL or markup. `seat`, not art color, establishes
 ownership.
+
+`markers` is optional. Return at most one marker per in-bounds cell. Choose
+`red`, `amber`, `blue`, or `green` and describe the effect in its plain-text
+`label`. Markers can share a cell with a piece. Unlike `blocked`, they do not
+affect movement: for a mine, offer the landing in `legalMoves`, then resolve
+the explosion in `applyMove`. Derive the markers from current state in `view`
+so a spent mine disappears and hidden hazards aren't revealed to other seats.
 
 Each move needs a stable unique ID within its legal list, a `from` cell and a
 `to` cell. An optional `target` describes a secondary cell such as a removed

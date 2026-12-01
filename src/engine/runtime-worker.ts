@@ -128,8 +128,9 @@ const intrinsics = { ...DefaultIntrinsics, Date: false, Proxy: false, Promise: f
 type Data = Record<string, unknown>;
 type Applied = { state: unknown; nextTurn: number; result?: string };
 const MOVE_FIELDS = ['id', 'from', 'to', 'target', 'label'];
-const VIEW_FIELDS = ['width', 'height', 'pieces', 'blocked', 'status'];
+const VIEW_FIELDS = ['width', 'height', 'pieces', 'blocked', 'markers', 'status'];
 const PIECE_FIELDS = ['cell', 'seat', 'art', 'label'];
+const MARKER_FIELDS = ['cell', 'color', 'label'];
 const APPLIED_FIELDS = ['state', 'nextTurn', 'result'];
 const SETUP_FIELDS = ['players', 'seed'];
 
@@ -189,6 +190,21 @@ function checkView(value: unknown): View {
     const id = text(piece.art, 160, 'Piece art');
     if (!Object.hasOwn(art, id)) throw new Error(`Unknown art ID: ${id}`);
     text(piece.label, 80, 'Piece label');
+  }
+  if (board.markers !== undefined) {
+    if (!Array.isArray(board.markers) || board.markers.length > count) throw new Error('Invalid board markers array');
+    const marked = new Set<number>();
+    for (const value of board.markers) {
+      const marker = record(value, MARKER_FIELDS);
+      const cell = integer(marker.cell, 0, count - 1, 'Marker cell');
+      if (marked.has(cell)) throw new Error('Duplicate marker cell');
+      marked.add(cell);
+      const { color } = marker;
+      if (color !== 'red' && color !== 'amber' && color !== 'blue' && color !== 'green') {
+        throw new Error('Marker color must be red, amber, blue, or green');
+      }
+      text(marker.label, 80, 'Marker label');
+    }
   }
   if (board.status !== undefined) text(board.status, 240, 'Board status');
   return value as View;

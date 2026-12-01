@@ -20,6 +20,7 @@ export interface BoardView {
   height: number;
   pieces: { cell: Cell; seat: number; art: string; label: string }[];
   blocked?: Cell[];
+  markers?: { cell: Cell; color: 'red' | 'amber' | 'blue' | 'green'; label: string }[];
   status?: string;
 }
 
