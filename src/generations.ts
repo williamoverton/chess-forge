@@ -4,6 +4,7 @@ import { database } from './db.ts';
 import { generate, GenerationFailure, type GenerationAttempt } from './agent/generate.ts';
 import { RunFeed, type FeedEvent } from './feed.ts';
 import { problem } from './problem.ts';
+import { screenVariant } from './moderation.ts';
 
 type Status = 'running' | 'done' | 'failed';
 type DraftRow = { title: string | null; rules: string | null; counts: string | null; revision: number };
@@ -212,6 +213,17 @@ function runGeneration(attempt: GenerationAttempt, brief: Brief, feedSeq: number
     log('generation_started');
     let created;
     try {
+      if (operation === 'create') {
+        const decision = await screenVariant(brief.title, brief.prompt);
+        if (decision !== 'allow') {
+          log('generation_failed', { code: `moderation_${decision}` });
+          recordFailure(decision === 'block'
+            ? 'Please change the title or prompt: this request crosses the content guidelines for new variants.'
+            : 'The content check is unavailable. Please try creating the variant again later.');
+          feed.end();
+          return;
+        }
+      }
       created = await generate(brief, event => feed.add(event), log, attempt);
     } catch (err) {
       feed.flush();
