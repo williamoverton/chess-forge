@@ -135,7 +135,7 @@ export async function runDurable(attempt: DurableAttempt, options: Options): Pro
   };
   const catalogModel = openrouter.getModels().find(model => model.id === options.modelId);
   if (!catalogModel) {
-    throw new GenerationFailure('model_missing_catalog', 'The required OpenRouter model is missing from the Pi catalog.');
+    throw new GenerationFailure('model_missing_catalog', 'The required OpenRouter model is missing from the AI model catalog.');
   }
   // The shipped catalog marks native medium as unavailable. Require the exact requested effort.
   const model: typeof catalogModel = { ...catalogModel, thinkingLevelMap: { ...catalogModel.thinkingLevelMap, medium: 'medium' } };
@@ -356,7 +356,7 @@ export async function runDurable(attempt: DurableAttempt, options: Options): Pro
       if (settled.status === 'unanswered') {
         if (settled.reason === 'turn_limit' && !options.finish()) return;
         runFailure = settled.reason;
-        throw new Error('Pi did not complete the run.');
+        throw new Error('The AI did not complete the run.');
       }
       if (!options.finish()) return;
 
@@ -374,7 +374,7 @@ export async function runDurable(attempt: DurableAttempt, options: Options): Pro
       await harness.close(context);
     }
   } catch {
-    if (runFailure) throw new Error('Pi did not complete the run.');
+    if (runFailure) throw new Error('The AI did not complete the run.');
     throw new GenerationFailure('durable_trace_error', 'The agent session could not be saved or resumed.');
   }
 }

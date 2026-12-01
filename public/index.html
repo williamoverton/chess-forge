@@ -103,12 +103,12 @@
         <button type="button" class="btn" id="refresh-draft" hidden>Refresh draft</button>
         <section id="draft-activity" class="draft-activity panel" aria-labelledby="activity-title" hidden>
           <div class="activity-heading">
-            <h2 id="activity-title">Pi's activity</h2>
+            <h2 id="activity-title">AI activity</h2>
             <span id="activity-status" role="status"></span>
           </div>
-          <p class="panel-intro">Follow along as Pi picks pieces, writes the rules, and tries moves on the board.</p>
+          <p class="panel-intro">Follow along as the AI picks pieces, writes the rules, and tries moves on the board.</p>
           <div class="activity-console" id="activity-console" role="region" aria-labelledby="activity-title" tabindex="0">
-            <p id="activity-empty">Waiting for the first update from Pi…</p>
+            <p id="activity-empty">Waiting for the first AI update…</p>
             <ol id="activity-log" role="log" aria-labelledby="activity-title" aria-relevant="additions text"></ol>
           </div>
         </section>
@@ -140,7 +140,7 @@
                 <label class="field">What should change?
                   <textarea id="edit-draft-prompt" rows="4" maxlength="8000" required placeholder="Give each player one more knight."></textarea>
                 </label>
-                <button class="btn" type="submit">Ask Pi to revise</button>
+                <button class="btn" type="submit">Ask AI to revise</button>
               </fieldset>
             </form>
             <div class="draft-publish">

@@ -40,6 +40,6 @@ Link to a game at `/variants/<id>` or invite friends directly to `/rooms/<id>`. 
 
 ## Generation and trust
 
-Pi uses `deepseek/deepseek-v4.1-flash-1017` via OpenRouter at medium effort, with up to 50 model turns per request. Up to 10 different games can be generated or revised concurrently. Each draft allows one active edit; when all slots are busy, new requests must retry later. Set a spending cap on the OpenRouter key: anyone reaching the site can spend it, and there are no per-IP quotas. Prompts and tool context are sent to the model provider. Do not include secrets in prompts.
+Pi uses `deepseek/deepseek-v4.1-flash-1017` via OpenRouter at medium effort, with up to 100 model turns per request. Up to 10 different games can be generated or revised concurrently. Each draft allows one active edit; when all slots are busy, new requests must retry later. Set a spending cap on the OpenRouter key: anyone reaching the site can spend it, and there are no per-IP quotas. Prompts and tool context are sent to the model provider. Do not include secrets in prompts.
 
 Pi edits a virtual workspace, not this checkout. See `docs/engine.md` for the QuickJS plugin interface and `examples/` for authoring references, not seeded gallery entries. Rules run on the server, not in browsers. Validation checks the supported setup and move interface; it cannot prove an invented game's rules are balanced or always terminate in a winner. Browser artwork uses the local Moddable Chess catalogue; credits and upstream notices are under `public/art/`.

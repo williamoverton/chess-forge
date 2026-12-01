@@ -13,7 +13,7 @@ export { GenerationFailure };
 export type GenerationAttempt = DurableAttempt;
 
 const MODEL_ID = 'deepseek/deepseek-v4.1-flash-1017';
-const MAX_TURNS = 50;
+const MAX_TURNS = 100;
 const MAX_RULES_CHARS = 6000;
 const PAGE_SIZE = 50;
 const THINKING_LEVEL = 'medium';
@@ -130,36 +130,50 @@ export async function generate(
     tool('search', 'Search for literal text in virtual files, optionally scoped to one path.', Type.Object({
       query: Type.String({ minLength: 1, maxLength: 200 }), path: Type.Optional(Path),
     }), ({ query, path }) => workspace.search(query, path)),
-    tool('search_art', 'Find exact catalog art IDs. Searches case-insensitive ID substrings (e.g. mce-chess/, draughts, /wK). Paginate with offset. Empty query lists all.', Type.Object({
-      query: Type.String({ maxLength: 120 }), offset: Offset,
-    }), ({ query, offset = 0 }) => {
-      const needle = query.trim().toLowerCase();
-      const ids = needle ? artIds.filter(id => id.toLowerCase().includes(needle)) : artIds;
-      return JSON.stringify({ total: ids.length, offset, ids: ids.slice(offset, offset + PAGE_SIZE) });
+    tool('search_art', 'Search for several piece-art ID substrings at once, case-insensitively. Pass queries such as ["mce-chess/", "draughts", "/wK"]. Returns one page per query in input order. Offset applies to every query; an empty string matches all IDs.', Type.Object({
+      queries: Type.Array(Type.String({ maxLength: 120 }), { minItems: 1, maxItems: 10 }), offset: Offset,
+    }), ({ queries, offset = 0 }) => {
+      return JSON.stringify({ results: queries.map(query => {
+        const needle = query.trim().toLowerCase();
+        const matches = needle ? artIds.filter(id => id.toLowerCase().includes(needle)) : artIds;
+        return { query, total: matches.length, offset, ids: matches.slice(offset, offset + PAGE_SIZE) };
+      }) });
     }),
-    tool('test_position', 'Run game.js in the engine sandbox for a requested player count. Set stateJson to a JSON-encoded custom or prior state, or omit it to create the opening. Seat defaults to 0; optional moveId applies a legal move and returns the next position. Paginate legal moves with offset.', Type.Object({
-      players: Type.Integer({ minimum: 2, maximum: 4 }),
-      stateJson: Type.Optional(Type.String({ maxLength: MAX_OUTPUT_BYTES })),
-      seat: Type.Optional(Type.Integer({ minimum: 0, maximum: 3 })),
-      moveId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
-      offset: Offset,
-    }), async ({ players, stateJson, seat = 0, moveId, offset = 0 }) => {
-      if (!counts.includes(players) || seat >= players) throw new Error(`Invalid test setup: requested player counts are ${counts.join(', ')}; seat must be between 0 and players minus one.`);
+    tool('test_position', 'Test 1–10 independent positions against the same game.js. Results follow input order; a failed position returns an error instead. For each position omit stateJson for the opening, or provide a JSON-encoded state. Seat defaults to 0. Supply moveId to apply one legal move, and offset to paginate the resulting legal moves.', Type.Object({
+      positions: Type.Array(Type.Object({
+        players: Type.Integer({ minimum: 2, maximum: 4 }),
+        stateJson: Type.Optional(Type.String({ maxLength: MAX_OUTPUT_BYTES })),
+        seat: Type.Optional(Type.Integer({ minimum: 0, maximum: 3 })),
+        moveId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+        offset: Offset,
+      }), { minItems: 1, maxItems: 10 }),
+    }), async ({ positions }) => {
       const source = workspace.get(ENTRY);
-      let state: unknown = stateJson === undefined
-        ? await runPlugin(source, 'createState', [{ players, seed: 1 }])
-        : JSON.parse(stateJson);
-      let result: string | undefined;
-      let moves: Move[] = await runPlugin(source, 'legalMoves', [state, seat]);
-      if (moveId !== undefined) {
-        const move = moves.find(candidate => candidate.id === moveId);
-        if (!move) throw new Error('That move ID is not legal in this position for this seat.');
-        const applied: { state: unknown; nextTurn: number; result?: string } = await runPlugin(source, 'applyMove', [state, move]);
-        ({ state, nextTurn: seat, result } = applied);
-        moves = result === undefined ? await runPlugin(source, 'legalMoves', [state, seat]) : [];
+      const results = [];
+      for (let { players, stateJson, seat = 0, moveId, offset = 0 } of positions) {
+        try {
+          if (!counts.includes(players) || seat >= players) throw new Error(`Invalid test setup: requested player counts are ${counts.join(', ')}; seat must be between 0 and players minus one.`);
+          let state: unknown = stateJson === undefined
+            ? await runPlugin(source, 'createState', [{ players, seed: 1 }])
+            : JSON.parse(stateJson);
+          let result: string | undefined;
+          let moves: Move[] = await runPlugin(source, 'legalMoves', [state, seat]);
+          if (moveId !== undefined) {
+            const move = moves.find(candidate => candidate.id === moveId);
+            if (!move) throw new Error('That move ID is not legal in this position for this seat.');
+            const applied: { state: unknown; nextTurn: number; result?: string } = await runPlugin(source, 'applyMove', [state, move]);
+            ({ state, nextTurn: seat, result } = applied);
+            moves = result === undefined ? await runPlugin(source, 'legalMoves', [state, seat]) : [];
+          }
+          const view = await runPlugin(source, 'view', [state, seat]);
+          results.push({ state, seat, result, view, offset, totalMoves: moves.length, moves: moves.slice(offset, offset + PAGE_SIZE) });
+        } catch (error) {
+          const details = toolFailureDetails(error);
+          if (details.category === 'sandbox') lastSandbox = details;
+          results.push({ error: error instanceof Error ? error.message : 'Position test failed.' });
+        }
       }
-      const view = await runPlugin(source, 'view', [state, seat]);
-      return JSON.stringify({ state, seat, result, view, offset, totalMoves: moves.length, moves: moves.slice(offset, offset + PAGE_SIZE) });
+      return JSON.stringify({ results });
     }),
     tool('submit', 'Validate the current game.js and RULES.md as a draft with a plain-text title. This finishes the session if validation succeeds, without publishing.', Type.Object({
       title: Type.String({ maxLength: 120 }),
@@ -191,17 +205,11 @@ export async function generate(
     : { title, prompt, counts });
   const toolSummary = (name: string, args: Record<string, unknown>) => {
     if (name === 'test_position') {
-      const { players, seat } = args;
-      if (typeof players !== 'number' || !counts.includes(players)) return;
-      const player = typeof seat === 'number' && Number.isInteger(seat) && seat >= 0 && seat < players ? ` · seat ${seat}` : '';
-      return `${players} players${player}${typeof args.moveId === 'string' ? ' · apply move' : ''}`;
+      if (Array.isArray(args.positions)) return `${args.positions.length} ${args.positions.length === 1 ? 'position' : 'positions'}`;
+      return;
     }
     if (name === 'search_art') {
-      if (typeof args.query !== 'string') return;
-      const query = args.query.trim();
-      if (!/^[a-z0-9][a-z0-9 /_-]{0,23}$/i.test(query)) return;
-      const needle = query.toLowerCase();
-      if (artIds.some(id => id.toLowerCase().includes(needle))) return query;
+      if (Array.isArray(args.queries)) return `${args.queries.length} art ${args.queries.length === 1 ? 'query' : 'queries'}`;
       return;
     }
     if (name !== 'read' && name !== 'write' && name !== 'edit' && name !== 'search') return;

@@ -324,8 +324,8 @@ function renderDraft(session: DraftSession) {
   const name = info?.title ?? 'Variant draft';
   if (title.textContent !== name) title.textContent = name;
   message(el('draft-phase'), session.syncError ? "Couldn't refresh the draft"
-    : state?.status === 'running' ? (info ? 'Pi is revising the draft and running checks…' : 'Pi is building the draft and running checks…')
-      : state?.status === 'failed' ? (info ? "That revision didn't go through. You can still play the last working version." : "Pi couldn't finish the draft")
+    : state?.status === 'running' ? (info ? 'The AI is revising the draft and running checks…' : 'The AI is building the draft and running checks…')
+      : state?.status === 'failed' ? (info ? "That revision didn't go through. You can still play the last working version." : "The AI couldn't finish the draft")
         : info?.publishedId ? 'This version is public.'
           : info ? 'Try a few moves and read through the rules before you publish.' : 'Opening your draft…');
   message(el('draft-identity'), info ? `${info.publishedId ? 'Published' : 'Private'} · v${info.revision}` : '');
@@ -501,7 +501,7 @@ editDraftForm.addEventListener('submit', event => {
   const prompt = editDraftPrompt.value.trim();
   if (!session || !info) return;
   if (!prompt) {
-    session.actionError = 'Tell Pi what you want to change.';
+    session.actionError = 'Tell the AI what you want to change.';
     renderDraft(session);
     editDraftPrompt.focus();
     return;
