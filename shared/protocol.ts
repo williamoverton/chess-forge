@@ -11,7 +11,7 @@ export type GenerationView = (
   | { status: 'running' }
   | { status: 'done'; variantId: string | null }
   | { status: 'failed'; error?: string | null }
-) & { draft?: DraftView; runId: string | null };
+) & { draft?: DraftView; runId: string | null; prompt?: string };
 
 export type Cell = number;
 

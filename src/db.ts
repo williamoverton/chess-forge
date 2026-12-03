@@ -57,6 +57,7 @@ function migrate(db: DatabaseSync) {
     source: 'TEXT',
     prompt: 'TEXT',
     attempt_id: 'TEXT',
+    attempt_prompt: 'TEXT',
     continuation_id: 'TEXT',
     feed: "TEXT NOT NULL DEFAULT '[]'",
     feed_seq: 'INTEGER NOT NULL DEFAULT 0',

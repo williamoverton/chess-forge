@@ -38,8 +38,10 @@ type GenerationStatements = Record<
 function prepareStatements(): GenerationStatements {
   const db = database();
   return {
+    // A legacy saved-revision prompt is usable only if the latest attempt produced that revision.
     readStatus: db.prepare(`
-      SELECT revision, status, variant_id AS variantId, error, title, rules, counts, attempt_id AS attemptId
+      SELECT revision, status, variant_id AS variantId, error, title, rules, counts, attempt_id AS attemptId,
+        COALESCE(attempt_prompt, CASE WHEN attempt_id=continuation_id THEN prompt END) AS prompt
       FROM generations WHERE id=? AND token_hash=?
     `),
     readGeneration: db.prepare(`
@@ -52,8 +54,8 @@ function prepareStatements(): GenerationStatements {
       SELECT revision, title, rules, counts, source FROM generations WHERE id=? AND token_hash=?
     `),
     start: db.prepare(`
-      INSERT INTO generations(id, status, token_hash, attempt_id)
-      SELECT ?, 'running', ?, ? WHERE ${hasCapacity}
+      INSERT INTO generations(id, status, token_hash, attempt_id, attempt_prompt)
+      SELECT ?, 'running', ?, ?, ? WHERE ${hasCapacity}
     `),
     readVariantTitle: db.prepare('SELECT title FROM variants WHERE id=?'),
     fork: db.prepare(`
@@ -62,7 +64,7 @@ function prepareStatements(): GenerationStatements {
     `),
     // Reserve a sequence at each edit boundary even if the new attempt has emitted nothing yet.
     beginEdit: db.prepare(`
-      UPDATE generations SET status='running', error=NULL, attempt_id=?, feed='[]', feed_seq=feed_seq+1
+      UPDATE generations SET status='running', error=NULL, attempt_id=?, attempt_prompt=?, feed='[]', feed_seq=feed_seq+1
       WHERE id=? AND revision=? AND status<>'running' AND ${hasCapacity}
       RETURNING continuation_id AS priorAttemptId, feed_seq AS feedSeq, title_locked AS titleLocked
     `),
@@ -265,10 +267,11 @@ export function startGeneration(body: Record<string, unknown>, ip: string) {
   const id = randomUUID();
   const token = randomBytes(32).toString('base64url');
   const attemptId = randomUUID();
+  const runPrompt = prompt.trim();
   claimGeneration(ip, () => {
-    if (!sql().start.run(id, digest(token), attemptId).changes) throw problem(503, AGENT_BUSY);
+    if (!sql().start.run(id, digest(token), attemptId, runPrompt).changes) throw problem(503, AGENT_BUSY);
   });
-  runGeneration({ generationId: id, attemptId, baseRevision: 0 }, { title, prompt: prompt.trim(), counts }, 0);
+  runGeneration({ generationId: id, attemptId, baseRevision: 0 }, { title, prompt: runPrompt, counts }, 0);
   return { id, token, runId: attemptId };
 }
 
@@ -290,9 +293,9 @@ export function forkVariant(variantId: string, body: Record<string, unknown>) {
 
 export function generationStatus(id: string, token: string) {
   const row = owned<GenerationRow & DraftRow & {
-    error: string | null; attemptId: string | null;
+    error: string | null; attemptId: string | null; prompt: string | null;
   }>(sql().readStatus, id, token);
-  const { status, variantId, error } = row;
+  const { status, variantId, error, prompt } = row;
   const draft = draftOf(row);
   const cached = recentRuns.get(id);
   const run = cached?.attemptId === row.attemptId ? cached : undefined;
@@ -301,6 +304,7 @@ export function generationStatus(id: string, token: string) {
   return {
     status: storageError ? 'failed' : status, variantId, error: storageError ?? error,
     runId: row.attemptId,
+    ...(prompt && { prompt }),
     ...(draft && { draft: { ...draft, publishedId: variantId } }),
   };
 }
@@ -324,11 +328,12 @@ export function draftForTest(id: string, token: string, revision: unknown) {
 export function editGeneration(id: string, token: string, body: Record<string, unknown>, ip: string) {
   const { revision, counts, title, rules, source } = draftForTest(id, token, body.revision);
   if (!validPrompt(body.prompt)) throw problem(400, 'Enter revision instructions of at most 8,000 characters.');
+  const prompt = body.prompt.trim();
   requireAgent();
   const attemptId = randomUUID();
   const { beginEdit, readGeneration } = sql();
   const claimed = claimGeneration(ip, () => {
-    const row = beginEdit.get(attemptId, id, revision) as {
+    const row = beginEdit.get(attemptId, prompt, id, revision) as {
       priorAttemptId: string | null; feedSeq: number; titleLocked: number;
     } | undefined;
     if (row) return row;
@@ -340,7 +345,7 @@ export function editGeneration(id: string, token: string, body: Record<string, u
   runGeneration({
     generationId: id, attemptId, baseRevision: revision,
     ...(claimed.priorAttemptId !== null && { priorAttemptId: claimed.priorAttemptId }),
-  }, { title: claimed.titleLocked ? title : '', counts, prompt: body.prompt.trim(), existing: { title, rules, source } }, claimed.feedSeq);
+  }, { title: claimed.titleLocked ? title : '', counts, prompt, existing: { title, rules, source } }, claimed.feedSeq);
   return { id, runId: attemptId };
 }
 

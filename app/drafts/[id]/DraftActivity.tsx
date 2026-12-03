@@ -1,13 +1,70 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import styles from './DraftActivity.module.css';
 
-type Entry = { seq: number } & (
-  | { kind: 'text' | 'reasoning'; turn: number; text: string }
-  | { kind: 'tool'; callId: string; name: string; summary?: string; status: string; failed: boolean }
-);
+type Prose<K> = { seq: number; kind: K; turn: number; text: string };
+type ToolEntry = { seq: number; kind: 'tool'; callId: string; name: string; summary?: string; status: string; failed: boolean };
+type DetailEntry = Prose<'reasoning'> | ToolEntry;
+type Entry = Prose<'text'> | DetailEntry;
 
 type Frame = { event: string; id: string; data: string };
+
+const toolLabels: Record<string, string> = {
+  list: 'List files',
+  read: 'Read file',
+  write: 'Write file',
+  edit: 'Edit file',
+  search: 'Search files',
+  search_art: 'Find piece art',
+  test_position: 'Test positions',
+  submit: 'Validate draft',
+};
+
+function groupResponse(entries: Entry[]) {
+  const blocks: (Prose<'text'> | [DetailEntry, ...DetailEntry[]])[] = [];
+  for (const entry of entries) {
+    if (entry.kind === 'text') {
+      blocks.push(entry);
+    } else {
+      const previous = blocks.at(-1);
+      if (Array.isArray(previous)) previous.push(entry);
+      else blocks.push([entry]);
+    }
+  }
+  return blocks;
+}
+
+function ActivityDetails({ entries }: { entries: DetailEntry[] }) {
+  return (
+    <details className={styles.detail}>
+      <summary className={styles.detailSummary}>
+        <span>AI activity</span>
+        <span className={styles.toolStatus}>{entries.length} {entries.length === 1 ? 'step' : 'steps'}</span>
+      </summary>
+      <ul className={styles.detailBody}>
+        {entries.map(entry => (
+          <li key={entry.seq}>
+            {entry.kind === 'reasoning' ? (
+              <>
+                <p className={styles.detailTitle}>AI reasoning</p>
+                <p className={styles.prose} dir="auto">{entry.text}</p>
+              </>
+            ) : (
+              <>
+                <div className={styles.toolHeading}>
+                  <p className={styles.detailTitle}>{Object.hasOwn(toolLabels, entry.name) ? toolLabels[entry.name] : entry.name}</p>
+                  <span className={entry.failed ? styles.failed : styles.toolStatus}>{entry.status}</span>
+                </div>
+                <p><code>{entry.name}</code>{entry.summary && <span> · {entry.summary}</span>}</p>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
 
 async function consume(body: ReadableStream<Uint8Array>, receive: (frame: Frame) => boolean) {
   const reader = body.getReader();
@@ -59,8 +116,8 @@ async function consume(body: ReadableStream<Uint8Array>, receive: (frame: Frame)
   }
 }
 
-export function DraftActivity({ id, token, runId, refreshDraft }: {
-  id: string; token: string; runId: string; refreshDraft: () => void;
+export function DraftActivity({ id, token, runId, prompt, refreshDraft }: {
+  id: string; token: string; runId: string; prompt?: string; refreshDraft: () => void;
 }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [status, setStatus] = useState('Connecting…');
@@ -69,7 +126,7 @@ export function DraftActivity({ id, token, runId, refreshDraft }: {
 
   useLayoutEffect(() => {
     if (following.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
-  }, [entries]);
+  }, [entries, prompt, status]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -186,18 +243,22 @@ export function DraftActivity({ id, token, runId, refreshDraft }: {
     };
   }, [id, token, runId]);
 
+  const emptyMessage = status === 'Run ended' ? 'No AI messages were recorded for this run.'
+    : status === 'Transcript unavailable' ? 'The conversation could not be opened.'
+      : 'Waiting for the AI…';
+
   return (
-    <section className="min-w-0 rounded-control border border-line bg-surface" aria-labelledby="activity-title">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-line px-4 py-3 sm:px-5">
-        <h2 id="activity-title" className="text-lg font-semibold tracking-tight">AI activity</h2>
-        <span className="inline-flex items-center gap-2 font-mono text-sm text-muted" role="status">
-          {status === 'Live' && <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />}
+    <section aria-labelledby="activity-title" className={styles.activity}>
+      <header className={styles.header}>
+        <h2 id="activity-title">Conversation</h2>
+        <span className={styles.status} role="status">
+          {status === 'Live' && <span className={styles.liveDot} aria-hidden="true" />}
           {status}
         </span>
-      </div>
+      </header>
       <div
         ref={viewport}
-        className="max-h-[min(28rem,58vh)] min-h-24 overflow-auto bg-inset focus-visible:outline-offset-[-2px]"
+        className={styles.viewport}
         role="region"
         aria-labelledby="activity-title"
         tabIndex={0}
@@ -206,32 +267,38 @@ export function DraftActivity({ id, token, runId, refreshDraft }: {
           following.current = el.scrollHeight - el.clientHeight - el.scrollTop < 16;
         }}
       >
-        {!entries.length && status !== 'Run changed' && (
-          <p className="p-4 text-base text-muted sm:px-5">{status === 'Run ended' ? 'No activity was recorded for this run.' : status === 'Transcript unavailable' ? 'The transcript could not be opened.' : 'Waiting for the first AI update…'}</p>
-        )}
-        <ol role="log" aria-labelledby="activity-title" aria-relevant="additions text" className="divide-y divide-line">
-          {entries.map(entry => (
-            <li key={entry.seq} className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 px-4 py-3.5 sm:px-5">
-              <span aria-hidden="true" className="grid size-7 place-content-center rounded-control bg-raised font-mono text-xs text-accent">{entry.kind === 'tool' ? '>_' : 'AI'}</span>
-              {entry.kind === 'tool' ? (
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
-                    <span className="font-mono text-sm text-muted">Tool call</span>
-                    <span className={`font-mono text-sm ${entry.failed ? 'text-danger' : 'text-muted'}`}>{entry.status}</span>
-                  </div>
-                  <p className="wrap-anywhere"><code>{entry.name}</code>{entry.summary && <span className="text-muted"> · {entry.summary}</span>}</p>
-                </div>
-              ) : (
-                <div className="min-w-0 space-y-1">
-                  <p className="font-mono text-sm text-muted">{entry.kind === 'reasoning' ? 'AI reasoning' : 'AI message'}</p>
-                  <p className="whitespace-pre-wrap wrap-anywhere" dir="auto">{entry.text}</p>
-                </div>
-              )}
-            </li>
-          ))}
-        </ol>
+        <div role="log" aria-labelledby="activity-title" aria-relevant="additions text" className={styles.thread}>
+          {prompt && status !== 'Transcript unavailable' && (
+            <div className={styles.userTurn}>
+              <p className={styles.speaker}>You</p>
+              <p className={`${styles.bubble} ${styles.prose}`} dir="auto">{prompt}</p>
+            </div>
+          )}
+          {(entries.length > 0 || status !== 'Run changed') && (
+            <div className={styles.assistantTurn}>
+              <span className={styles.avatar} aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 2c0 6-4 10-10 10 6 0 10 4 10 10 0-6 4-10 10-10-6 0-10-4-10-10Z" />
+                </svg>
+              </span>
+              <div className={styles.response}>
+                <p className={styles.speaker}>AI</p>
+                {!entries.length && <p className={styles.pending}>{emptyMessage}</p>}
+                {groupResponse(entries).map(block => Array.isArray(block) ? (
+                  <ActivityDetails key={block[0].seq} entries={block} />
+                ) : (
+                  <p key={block.seq} className={styles.prose} dir="auto">{block.text}</p>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
-      {status === 'Run changed' && <div className="border-t border-line px-4 py-3 sm:px-5"><button className="button" type="button" onClick={refreshDraft}>Refresh draft</button></div>}
+      {status === 'Run changed' && (
+        <div className={styles.refresh}>
+          <button className="button" type="button" onClick={refreshDraft}>Refresh draft</button>
+        </div>
+      )}
     </section>
   );
 }

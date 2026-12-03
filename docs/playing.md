@@ -4,6 +4,8 @@
 
 Create a private draft with a title, prompt, and one or more player counts. Preview the board and rules, play all seats yourself, or ask the AI to revise the game. If a revision fails, the last validated draft is still available. If you lose a playtest position, the saved draft is unaffected.
 
+The private builder chat shows the current build or revision. Once a draft is ready, type a change in the message box and press **Enter** to send it. Use **Shift + Enter** for a new line.
+
 To build on a published game, open it in the library, choose **Revise**, and name your version. This opens a private draft with the original board, rules, and player counts. Playtest it immediately or ask the AI to change it. The original game and its rooms stay unchanged.
 
 Only **Publish** adds a variant to the library. It snapshots the playable `game.js` and the player-facing `RULES.md` together. Both describe the same version of the game. Download a published rulebook from the variant page or at `/api/variants/<variant-id>/RULES.md`.

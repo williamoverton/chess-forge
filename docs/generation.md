@@ -16,4 +16,6 @@ Before a new game reaches the author, [Joey 1](https://openrouter.ai/baseten/joe
 
 The private creator feed shows filtered designer notes, tool actions, and eligible reasoning text when the provider sends it. It requires the draft credential and isn't the raw durable transcript: tool arguments, results, workspace contents, and opaque reasoning are not feed payloads.
 
+The credential-protected draft status includes the latest AI run's prompt when recorded, even if the run fails. That prompt is separate from the last validated draft and is not included in public variant responses.
+
 Pi Durable stores private transcripts, tool results, and workspace checkpoints in SQLite under `DATA_DIR/pi-sessions/`. A revision starts from the last successful revision; a failed attempt is retained for diagnosis but does not become a future starting point. Treat the entire data directory and every backup as private. Use the generation ID to correlate provider, tool, validation, and storage records in server logs without printing transcripts or API keys.

@@ -166,7 +166,7 @@ export function openDraftSession(id: string, render: (view: DraftSessionView) =>
     await act('actionError', async () => {
       const { runId } = await request<{ runId: string }>('/edit', { revision: info.revision, prompt });
       pendingRevision = info.revision;
-      view.generation = { status: 'running', draft: info, runId };
+      view.generation = { status: 'running', draft: info, runId, prompt };
     });
   }
 

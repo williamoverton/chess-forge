@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Board } from '../../components/Board';
 import { Rules } from '../../components/Rules';
+import { Button } from '../../components/ui/button';
+import { Textarea } from '../../components/ui/textarea';
 import { downloadRules } from '../../lib/browser';
 import { DraftActivity } from './DraftActivity';
 import { initialDraftView, openDraftSession, type DraftSession } from './draftSession';
@@ -61,7 +63,37 @@ export function DraftWorkspace({ id }: { id: string }) {
         {error && <p role="alert" className="mt-3 wrap-anywhere text-danger">{error}</p>}
         {syncError && token && <button type="button" className="button mt-4" disabled={busy} onClick={() => void session.current?.refresh()}>Refresh draft</button>}
       </header>
-      <div className={info ? 'grid items-start gap-8 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] xl:gap-10' : 'max-w-4xl'}>
+      <div className={info ? 'grid items-start gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]' : 'mx-auto max-w-3xl'}>
+        <div className="min-w-0 overflow-hidden rounded-control border border-line bg-surface">
+          {runId && token ? (
+            <DraftActivity key={runId} id={id} token={token} runId={runId} prompt={generation?.prompt} refreshDraft={() => { void session.current?.refresh(); }} />
+          ) : (
+            <div className="p-5">
+              <h2 className="text-lg font-semibold">Variant chat</h2>
+              {info && <p className="mt-2 text-muted">What would you like to change about this game?</p>}
+            </div>
+          )}
+          {info && (
+            <form onSubmit={revise} method="post" className="border-t border-line p-4">
+              <fieldset disabled={blocked} className="min-w-0">
+                <label htmlFor="chat-prompt" className="sr-only">Message the variant AI</label>
+                <Textarea id="chat-prompt" required rows={2} maxLength={8000} value={prompt}
+                  placeholder="Ask the AI to change a rule or piece…"
+                  onChange={event => session.current?.setPrompt(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+                    event.preventDefault();
+                    if (!blocked && prompt.trim()) event.currentTarget.form?.requestSubmit();
+                  }} />
+                <div className="mt-2 flex items-center justify-between gap-3">
+                  <span className="text-xs text-muted">Shift + Enter for a new line</span>
+                  <Button type="submit" disabled={!prompt.trim()}>Send <span aria-hidden="true">↑</span></Button>
+                </div>
+              </fieldset>
+            </form>
+          )}
+        </div>
+        <div className="min-w-0 space-y-7">
         {info && (
           <section className="min-w-0 rounded-control border border-line bg-surface" aria-labelledby="playtest-title">
             <div className="border-b border-line px-4 py-3 sm:px-5">
@@ -98,23 +130,8 @@ export function DraftWorkspace({ id }: { id: string }) {
             </div>
           </section>
         )}
-        <div className="min-w-0 space-y-7">
-          {runId && token && (
-            <DraftActivity key={runId} id={id} token={token} runId={runId} refreshDraft={() => { void session.current?.refresh(); }} />
-          )}
           {info && (
             <>
-              <section className="space-y-3 border-t border-line pt-5" aria-labelledby="revise-title">
-                <h2 id="revise-title" className="text-lg font-semibold tracking-tight">Draft revision</h2>
-                <form onSubmit={revise} method="post">
-                  <fieldset disabled={blocked} className="min-w-0 space-y-3">
-                    <label className="field">What should change?
-                      <textarea required rows={3} maxLength={8000} value={prompt} onChange={event => session.current?.setPrompt(event.target.value)} />
-                    </label>
-                    <button type="submit" className="button">{running ? 'Revising the draft…' : 'Ask AI to revise'}</button>
-                  </fieldset>
-                </form>
-              </section>
               <section className="space-y-3 border-t border-line pt-5 wrap-anywhere" aria-labelledby="draft-rules-title">
                 <h2 id="draft-rules-title" className="text-lg font-semibold tracking-tight">Rules</h2>
                 <Rules markdown={info.rules} />
